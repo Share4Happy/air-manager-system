@@ -133,17 +133,30 @@ const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCanc
         return list[list.length - 1] || toArr(course.Detail)[0] || null;
     }, [course.Detail]);
 
-    // Danh sách GV và Trợ giảng của chính lớp học này
-    const courseTeachers = useMemo(() => {
-        const set = new Set();
-        if (course.TeacherHR?.name) set.add(course.TeacherHR.name);
-        toArr(course.Detail).forEach(d => {
-            if (d.Teacher?.name) set.add(d.Teacher.name);
-            else if (typeof d.Teacher === 'string' && d.Teacher) set.add(d.Teacher);
-        });
-        const list = Array.from(set);
-        return list.length > 0 ? list : allTeachers.map(t => t.name);
+    // Danh sách GV của lớp (kèm _id dự phòng) và toàn bộ GV đang hoạt động
+    const courseTeacherEntries = useMemo(() => {
+        const map = new Map();
+        const addEntry = (t) => {
+            if (!t) return;
+            if (typeof t === 'object' && t._id && t.name) {
+                map.set(t.name, { _id: t._id, name: t.name });
+            } else if (typeof t === 'string') {
+                const matched = allTeachers.find(u => u._id === t || u.name === t);
+                if (matched) map.set(matched.name, { _id: matched._id, name: matched.name });
+            }
+        };
+        addEntry(course.TeacherHR);
+        toArr(course.Detail).forEach(d => addEntry(d.Teacher));
+        return Array.from(map.values());
     }, [course.TeacherHR, course.Detail, allTeachers]);
+
+    const courseTeachers = useMemo(() => {
+        const names = new Set(courseTeacherEntries.map(t => t.name));
+        allTeachers.forEach(t => {
+            if (t?.name) names.add(t.name);
+        });
+        return Array.from(names);
+    }, [courseTeacherEntries, allTeachers]);
 
     const courseAssistants = useMemo(() => {
         const set = new Set();
@@ -238,6 +251,12 @@ const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCanc
     const [studentSearch, setStudentSearch] = useState('');
     const isStudentListLocked = useMemo(() => mode === 'makeup' && initialStudents.length > 0, [mode, initialStudents]);
 
+    useEffect(() => {
+        if (!form.Teacher && initialFormState.Teacher) {
+            setForm(f => (f.Teacher ? f : { ...f, Teacher: initialFormState.Teacher }));
+        }
+    }, [form.Teacher, initialFormState.Teacher]);
+
     const handleFormChange = useCallback((field, value) => setForm(f => ({ ...f, [field]: value })), []);
     const toggleStu = useCallback(id => {
         setForm(f => ({
@@ -262,15 +281,20 @@ const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCanc
     const handlePick = useCallback((field, menuName, value) => { handleFormChange(field, value); handleOpen(menuName, false); }, [handleFormChange, handleOpen]);
 
     const save = useCallback(async () => {
-        if (!isEditMode && (!form.Topic || !form.Day || !form.Start)) {
-            onDone(null, false, 'Vui lòng nhập đủ thông tin bắt buộc (Chủ đề, Ngày, Giờ).');
+        if (!isEditMode && (!form.Topic || !form.Day || !form.Start || !form.Teacher || !form.Room)) {
+            onDone(null, false, 'Vui lòng nhập đủ thông tin bắt buộc (Chủ đề, Ngày, Giờ, Giáo viên, Phòng học).');
             return;
         }
         if (form.Students.length === 0) {
             onDone(null, false, isMakeupLesson ? 'Vui lòng chọn ít nhất 1 học sinh tham gia buổi học bù.' : 'Vui lòng chọn ít nhất 1 học sinh tham gia buổi học.');
             return;
         }
-        const teacherEntry = allTeachers.find(t => t.name === form.Teacher);
+        const teacherEntry = allTeachers.find(t => t.name === form.Teacher)
+            || courseTeacherEntries.find(t => t.name === form.Teacher);
+        if (!isEditMode && !teacherEntry?._id) {
+            onDone(null, false, 'Không tìm thấy thông tin giáo viên hợp lệ. Vui lòng chọn lại giáo viên.');
+            return;
+        }
         const teachingAsEntry = allTeachers.find(t => t.name === form.TeachingAs);
         const topicEntry = topicMap.get(form.Topic);
 
@@ -301,7 +325,7 @@ const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCanc
         } finally {
             setSaving(false);
         }
-    }, [form, allTeachers, topicMap, course._id, lesson, isEditMode, onDone]);
+    }, [form, allTeachers, courseTeacherEntries, topicMap, course._id, lesson, isEditMode, isMakeupLesson, onDone]);
 
     const availableTeachers = useMemo(() => courseTeachers.filter(t => t !== form.TeachingAs), [courseTeachers, form.TeachingAs]);
     const availableAssistants = useMemo(() => courseAssistants.filter(t => t !== form.Teacher), [courseAssistants, form.Teacher]);
@@ -379,7 +403,9 @@ const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCanc
                 {/* Giáo viên & Trợ giảng (Lấy từ chính lớp học) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="flex flex-col gap-1">
-                        <label className="text-xs font-semibold text-[var(--text-primary)]">Giáo viên phụ trách</label>
+                        <label className="text-xs font-semibold text-[var(--text-primary)]">
+                            Giáo viên phụ trách <span className="text-rose-500">*</span>
+                        </label>
                         <Menu
                             menuItems={<ListMenu arr={availableTeachers} empty="Chưa có GV" onPick={v => handlePick('Teacher', 'teacher', v)} />}
                             menuPosition="bottom"
