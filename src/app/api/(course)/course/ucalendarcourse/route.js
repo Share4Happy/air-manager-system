@@ -5,6 +5,7 @@ import Area from '@/models/area';
 import { NextResponse } from 'next/server';
 import { Types, isValidObjectId } from 'mongoose';
 import { reloadCourse } from '@/data/actions/reload';
+import { revalidateTag } from 'next/cache';
 import { getDriveClient, createDriveFolder, lessonFolderName } from '@/function/drive/folder';
 import { authorize } from '@/utils/authorize';
 
@@ -48,13 +49,49 @@ export async function POST(request) {
         const auth = await authorize(request, ['Admin', 'Academic', 'Teacher', 'Sale']);
         if (!auth.authorized) return auth.response;
 
-        const { courseId, detailId, data, student = [], type } = await request.json();
+        const { courseId, detailId, data = {}, student = [], type, studentId: bodyStudentId } = await request.json();
         
-        if ((!courseId && !detailId) || !data || typeof data !== 'object') {
+        if ((!courseId && !detailId) || (!data && type !== 'remove-makeup-student')) {
             return NextResponse.json({ status: 1, mes: 'Thiếu courseId hoặc data' }, { status: 400 });
         }
 
         await connectDB();
+
+        if (type === 'remove-makeup-student') {
+            const targetStudentId = bodyStudentId || data?.studentId;
+            if (!detailId || !isValidObjectId(detailId) || !targetStudentId) {
+                return NextResponse.json({ status: 1, mes: 'Thiếu detailId hoặc studentId để xóa khỏi buổi học bù.' }, { status: 400 });
+            }
+            const courseTarget = await findCourseDoc(courseId, detailId);
+            if (!courseTarget) {
+                return NextResponse.json({ status: 1, mes: 'Không tìm thấy khóa học' }, { status: 404 });
+            }
+            const lessonObjectId = new Types.ObjectId(detailId);
+            const Session = (await import('@/models/session')).default;
+            const Attendance = (await import('@/models/attendance')).default;
+
+            const sessionDoc = await Session.findById(lessonObjectId).lean();
+            const detailDoc = (courseTarget.Detail || []).find(d => String(d._id) === String(detailId));
+            if (!sessionDoc && !detailDoc) {
+                return NextResponse.json({ status: 1, mes: 'Không tìm thấy buổi học cần cập nhật.' }, { status: 404 });
+            }
+            const isMakeup = ['Học bù', 'makeup'].includes(sessionDoc?.type) || ['Học bù', 'makeup'].includes(detailDoc?.Type);
+            if (!isMakeup) {
+                return NextResponse.json({ status: 1, mes: 'Chỉ có thể xóa học sinh khỏi buổi học bù.' }, { status: 400 });
+            }
+
+            await Promise.all([
+                Attendance.deleteMany({ session: lessonObjectId, studentId: targetStudentId }),
+                PostCourse.updateOne(
+                    { _id: courseTarget._id, 'Student.ID': targetStudentId },
+                    { $pull: { 'Student.$.Learn': { Lesson: lessonObjectId } } }
+                )
+            ]);
+
+            try { revalidateTag(`data_lesson${detailId}`, 'max'); } catch {}
+            await reloadCourse(courseTarget._id, courseTarget.ID);
+            return NextResponse.json({ status: 2, mes: `Đã xóa học sinh ${targetStudentId} khỏi buổi học bù.` }, { status: 200 });
+        }
         if (type === 'Học bù') {
             const missing = CREATE_LESSON_REQUIRED.filter(k => !(k in data));
             if (missing.length) {
@@ -513,15 +550,38 @@ function calculateNextLessonSlot(lessons, fallbackTeacher = null) {
         // --- Handle Cập nhật thông thường ---
         if (!detailId || !isValidObjectId(detailId)) return NextResponse.json({ status: 1, mes: 'Thiếu hoặc sai định dạng detailId để cập nhật' }, { status: 400 });
 
+        const targetCourseForUpdate = await findCourseDoc(courseId, detailId);
+        if (!targetCourseForUpdate) {
+            return NextResponse.json({ status: 1, mes: 'Không tìm thấy khóa học để cập nhật.' }, { status: 404 });
+        }
+        const resolvedCourseId = targetCourseForUpdate._id;
+
         const setObj = {};
         const sessionSetObj = {};
-        const { Room, Teacher, TeachingAs = null, Students: updatedStudentIds = null } = data;
+        const { Day, Time, Room, Teacher, TeachingAs, Students: updatedStudentIds = null } = data;
 
-        if (Room !== undefined) {
-            const roomId = await findRoomIdByName(Room);
-            if (!roomId) return NextResponse.json({ status: 1, mes: `Phòng học '${Room}' không tồn tại.` }, { status: 404 });
-            setObj['Detail.$.Room'] = roomId;
-            sessionSetObj.room = roomId;
+        if (Day !== undefined && Day) {
+            const parsedDay = new Date(Day);
+            if (isNaN(parsedDay.getTime())) {
+                return NextResponse.json({ status: 1, mes: 'Định dạng ngày (Day) không hợp lệ.' }, { status: 400 });
+            }
+            setObj['Detail.$.Day'] = parsedDay;
+            sessionSetObj.day = parsedDay;
+        }
+        if (Time !== undefined && Time) {
+            setObj['Detail.$.Time'] = Time;
+            sessionSetObj.time = Time;
+        }
+        if (Room !== undefined && Room !== '') {
+            if (Room === null) {
+                setObj['Detail.$.Room'] = null;
+                sessionSetObj.room = null;
+            } else {
+                const roomId = await findRoomIdByName(Room);
+                if (!roomId) return NextResponse.json({ status: 1, mes: `Phòng học '${Room}' không tồn tại.` }, { status: 404 });
+                setObj['Detail.$.Room'] = roomId;
+                sessionSetObj.room = roomId;
+            }
         }
         if (Teacher) {
             if (!isValidObjectId(Teacher)) return NextResponse.json({ status: 1, mes: 'ID giáo viên (Teacher) không hợp lệ' }, { status: 400 });
@@ -554,33 +614,55 @@ function calculateNextLessonSlot(lessons, fallbackTeacher = null) {
         let courseAfterUpdate;
         if (Object.keys(setObj).length > 0) {
             courseAfterUpdate = await PostCourse.findOneAndUpdate(
-                { _id: courseId, 'Detail._id': detailId },
+                { _id: resolvedCourseId, 'Detail._id': detailId },
                 { $set: setObj },
                 { new: true, projection: { Detail: 1, ID: 1, Student: 1 } }
             );
-        } else {
-            courseAfterUpdate = await PostCourse.findById(courseId, { Detail: 1, ID: 1, Student: 1 });
+        }
+        if (!courseAfterUpdate) {
+            courseAfterUpdate = await PostCourse.findById(resolvedCourseId, { Detail: 1, ID: 1, Student: 1 });
         }
 
-        if (updatedStudentIds !== null) {
+        if (updatedStudentIds !== null && Array.isArray(updatedStudentIds)) {
             const lessonObjectId = new Types.ObjectId(detailId);
             const courseCode = courseAfterUpdate?.ID || '';
+            const targetCourseId = courseAfterUpdate?._id || resolvedCourseId;
 
-            // Update Attendance collection
+            const sessionDoc = await Session.findById(lessonObjectId).lean();
+            const detailDoc = (courseAfterUpdate?.Detail || []).find(d => String(d._id) === String(detailId));
+            const isMakeupLesson = ['Học bù', 'makeup'].includes(sessionDoc?.type) || ['Học bù', 'makeup'].includes(detailDoc?.Type);
+            const defaultMakeupStatus = isMakeupLesson ? 'MAKEUP_SCHEDULED' : 'NOT_REQUIRED';
+
             const existingAttendances = await Attendance.find({ session: lessonObjectId }).lean();
-            const existingStudentIds = new Set(existingAttendances.map(a => a.studentId));
+            const existingAttIds = new Set(existingAttendances.map(a => a.studentId));
+            const existingLearnIds = new Set(
+                (courseAfterUpdate?.Student || [])
+                    .filter(s => (s.Learn || []).some(l => String(l.Lesson) === String(detailId)))
+                    .map(s => s.ID)
+            );
+            const allExistingIds = new Set([...existingAttIds, ...existingLearnIds]);
             const newStudentIdsSet = new Set(updatedStudentIds);
 
-            const toRemove = [...existingStudentIds].filter(sId => !newStudentIdsSet.has(sId));
-            const toAdd = [...newStudentIdsSet].filter(sId => !existingStudentIds.has(sId));
+            const toRemove = [...allExistingIds].filter(sId => !newStudentIdsSet.has(sId));
+            const toAddAtt = [...newStudentIdsSet].filter(sId => !existingAttIds.has(sId));
+            const toAddLearn = [...newStudentIdsSet].filter(sId => !existingLearnIds.has(sId));
 
+            const syncOps = [];
             if (toRemove.length > 0) {
-                await Attendance.deleteMany({ session: lessonObjectId, studentId: { $in: toRemove } }).catch(err => console.error('Attendance.deleteMany error in ucalendarcourse:', err.message));
+                syncOps.push(
+                    Attendance.deleteMany({ session: lessonObjectId, studentId: { $in: toRemove } })
+                        .catch(err => console.error('Attendance.deleteMany error in ucalendarcourse:', err.message)),
+                    PostCourse.updateOne(
+                        { _id: targetCourseId },
+                        { $pull: { 'Student.$[studentElem].Learn': { Lesson: lessonObjectId } } },
+                        { arrayFilters: [{ 'studentElem.ID': { $in: toRemove } }] }
+                    ).catch(err => console.error('PostCourse $pull Learn error in ucalendarcourse:', err.message))
+                );
             }
-            if (toAdd.length > 0) {
-                const newAttDocs = toAdd.map(sId => ({
+            if (toAddAtt.length > 0) {
+                const newAttDocs = toAddAtt.map(sId => ({
                     session: lessonObjectId,
-                    course: courseId,
+                    course: targetCourseId,
                     courseCode: courseCode,
                     studentId: sId,
                     checkin: 0,
@@ -589,12 +671,41 @@ function calculateNextLessonSlot(lessons, fallbackTeacher = null) {
                     note: '',
                     images: [],
                     absenceReason: '',
-                    makeupStatus: 'NOT_REQUIRED'
+                    makeupStatus: defaultMakeupStatus
                 }));
-                await Attendance.insertMany(newAttDocs).catch(err => console.error('Attendance.insertMany error in ucalendarcourse:', err.message));
+                syncOps.push(
+                    Attendance.insertMany(newAttDocs)
+                        .catch(err => console.error('Attendance.insertMany error in ucalendarcourse:', err.message))
+                );
+            }
+            if (toAddLearn.length > 0) {
+                syncOps.push(
+                    PostCourse.updateOne(
+                        { _id: targetCourseId },
+                        {
+                            $push: {
+                                'Student.$[studentElem].Learn': {
+                                    Lesson: lessonObjectId,
+                                    Checkin: 0,
+                                    Cmt: [],
+                                    CmtFn: '',
+                                    Note: '',
+                                    Image: [],
+                                    absenceReason: '',
+                                    makeupStatus: defaultMakeupStatus
+                                }
+                            }
+                        },
+                        { arrayFilters: [{ 'studentElem.ID': { $in: toAddLearn } }] }
+                    ).catch(err => console.error('PostCourse $push Learn error in ucalendarcourse:', err.message))
+                );
+            }
+            if (syncOps.length > 0) {
+                await Promise.all(syncOps);
             }
         }
-        reloadCourse(courseId);
+        try { revalidateTag(`data_lesson${detailId}`, 'max'); } catch {}
+        await reloadCourse(courseAfterUpdate?._id || courseId, courseAfterUpdate?.ID);
         return NextResponse.json({ status: 2, mes: 'Cập nhật buổi học thành công', data: courseAfterUpdate || { _id: detailId } }, { status: 200 });
     } catch (err) {
         console.error('[udetail] top-level error:', err);

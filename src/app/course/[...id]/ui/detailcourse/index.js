@@ -2,7 +2,9 @@
 import { useState, useMemo, useEffect, memo } from 'react'; import ResponsiveGrid from '@/components/(ui)/grid';
 import DetailStudent from '../detatilstudent';
 import Student from '../student';
-import Calendar from '../calendarcourse';
+import Calendar, { LessonForm } from '../calendarcourse';
+import FlexiblePopup from '@/components/(features)/(popup)/popup_right';
+import AlertPopup from '@/components/(features)/(noti)/alert';
 import Image from 'next/image';
 import { Svg_Area, Svg_Canlendar, Svg_Course, Svg_Map, Svg_Profile, Svg_Student } from '@/components/(icon)/svg';
 import { useRouter } from 'next/navigation';
@@ -49,6 +51,17 @@ function Detail({ data = [], params, initialLessonId, activeLessonId: propActive
     const [showNotePopup, setShowNotePopup] = useState(false);
     const [showTimelinePopup, setShowTimelinePopup] = useState(false);
     const [showCancelLessonPopup, setShowCancelLessonPopup] = useState(false);
+    const [showEditMakeupPopup, setShowEditMakeupPopup] = useState(false);
+    const [removeMakeupTarget, setRemoveMakeupTarget] = useState({ open: false, student: null, checkin: 0 });
+
+    const allRooms = useMemo(() => (Array.isArray(data?.Area?.rooms) ? data.Area.rooms.map(r => r.name) : []), [data?.Area]);
+    const topicMap = useMemo(() => new Map((Array.isArray(data?.Book?.Topics) ? data.Book.Topics : []).map(t => [t.Name, t])), [data?.Book?.Topics]);
+
+    const activeLessonObj = useMemo(
+        () => (activeLessonTab ? (data?.Detail || []).find(l => String(l._id) === String(activeLessonTab)) : null),
+        [data?.Detail, activeLessonTab]
+    );
+    const isMakeupTab = activeLessonObj?.Type === 'Học bù' || activeLessonObj?.Type === 'makeup';
 
     useEffect(() => {
         if (propActiveLessonId !== undefined) {
@@ -240,6 +253,36 @@ function Detail({ data = [], params, initialLessonId, activeLessonId: propActive
             </div>
         ))} </>
     )
+
+    const handleConfirmRemoveFromMakeup = async () => {
+        const target = removeMakeupTarget.student;
+        if (!target || !activeLessonTab) return;
+        setRemoveMakeupTarget({ open: false, student: null, checkin: 0 });
+        setLoading(true);
+        try {
+            const res = await fetch('/api/course/ucalendarcourse', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    courseId: data?._id || data?.ID,
+                    detailId: activeLessonTab,
+                    type: 'remove-makeup-student',
+                    studentId: target.ID,
+                }),
+            });
+            const json = await res.json();
+            const ok = res.ok && json.status === 2;
+            setNotification({ open: true, status: ok, mes: json.mes || (ok ? 'Đã xóa học sinh khỏi buổi học bù.' : 'Thao tác thất bại.') });
+            if (ok) {
+                await reloadCourse(data._id, data.ID);
+                router.refresh();
+            }
+        } catch (err) {
+            setNotification({ open: true, status: false, mes: err.message || 'Lỗi kết nối máy chủ.' });
+        } finally {
+            setLoading(false);
+        }
+    };
 
     const reload = async () => {
         setLoading(true);
@@ -528,7 +571,22 @@ function Detail({ data = [], params, initialLessonId, activeLessonId: propActive
                                 })}
                             </div>
                             {activeLessonTab ? (
-                                <> {(data?.Student || []).filter((stu, idx, arr) => { const k = stu._id?.toString() || stu.ID || idx; return arr.findIndex(s => (s._id?.toString() || s.ID) === k) === idx; }).map(stu => {
+                                <> {(() => {
+                                    const uniqueStudents = (data?.Student || []).filter((stu, idx, arr) => {
+                                        const k = stu._id?.toString() || stu.ID || idx;
+                                        return arr.findIndex(s => (s._id?.toString() || s.ID) === k) === idx;
+                                    });
+                                    const displayedStudents = isMakeupTab
+                                        ? uniqueStudents.filter(stu => Object.values(stu.Learn || {}).some(ld => String(ld.Lesson) === String(activeLessonTab)))
+                                        : uniqueStudents;
+                                    if (displayedStudents.length === 0) {
+                                        return (
+                                            <div className="p-6 text-center text-sm text-[var(--text-secondary)]">
+                                                {isMakeupTab ? 'Chưa có học sinh nào trong buổi học bù này.' : 'Không có học sinh.'}
+                                            </div>
+                                        );
+                                    }
+                                    return displayedStudents.map(stu => {
                                     return (
                                         <div key={stu._id || stu.ID} style={{ display: 'flex', borderBottom: '1px solid var(--border-color)', alignItems: 'center' }} >
                                             {title.map(col => {
@@ -553,6 +611,19 @@ function Detail({ data = [], params, initialLessonId, activeLessonId: propActive
                                                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }} >
                                                                 <CommentPopup data={stu} lesson={activeLessonTab} course={data?._id} />
                                                                 <DetailStudent data={stu} course={data?.Detail || []} c={data} users={users} studentsx={studentsx} />
+                                                                {isMakeupTab && (
+                                                                    <WrapIcon
+                                                                        icon={<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" width={14} height={14} fill="white"><path d="M135.2 17.7C140.6 6.8 151.7 0 163.8 0h120.4c12.1 0 23.2 6.8 28.6 17.7L320 32h96c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 96 0 81.7 0 64s14.3-32 32-32h96l7.2-14.3zM32 128h384v320c0 35.3-28.7 64-64 64H96c-35.3 0-64-28.7-64-64V128zm192-48a24 24 0 1 1 0-48 24 24 0 1 1 0 48z" /></svg>}
+                                                                        content="Xóa khỏi buổi bù"
+                                                                        placement="bottom"
+                                                                        style={{ background: 'var(--red)', borderRadius: 3, margin: 0 }}
+                                                                        click={() => setRemoveMakeupTarget({
+                                                                            open: true,
+                                                                            student: stu,
+                                                                            checkin: Number(learnDetailsArray?.Checkin || 0),
+                                                                        })}
+                                                                    />
+                                                                )}
                                                             </div>
                                                         </Cell>
                                                         : <Cell key={col.data} flex={col.flex} align={col.align}>{stu[col.data]}</Cell>
@@ -560,12 +631,13 @@ function Detail({ data = [], params, initialLessonId, activeLessonId: propActive
                                             })}
                                         </div>
                                     )
-                                })} </>
+                                    });
+                                })()} </>
                             ) : detailcourse}
                         </div>
                     </div>
                     {activeLessonTab && (data?.Detail || []).find(l => l._id === activeLessonTab) && (
-                        <div style={{ padding: '8px 16px', display: 'flex' }}>
+                        <div style={{ padding: '8px 16px', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                             <button
                                 className="px-3 py-1.5 text-sm font-medium transition-colors rounded flex items-center gap-1.5 border-none cursor-pointer"
                                 style={{
@@ -579,6 +651,21 @@ function Detail({ data = [], params, initialLessonId, activeLessonId: propActive
                                 </svg>
                                 Ghi chú
                             </button>
+                            {isMakeupTab && (
+                                <button
+                                    className="px-3 py-1.5 text-sm font-medium transition-colors rounded flex items-center gap-1.5 border-none cursor-pointer"
+                                    style={{
+                                        background: 'var(--yellow)',
+                                        color: 'white',
+                                    }}
+                                    onClick={() => setShowEditMakeupPopup(true)}
+                                >
+                                    <svg viewBox="0 0 24 24" width={14} height={14} fill="white">
+                                        <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" />
+                                    </svg>
+                                    Sửa buổi bù / Học sinh
+                                </button>
+                            )}
                         </div>
                     )}
                 </div>
@@ -777,6 +864,72 @@ function Detail({ data = [], params, initialLessonId, activeLessonId: propActive
                 courseData={data}
                 onSuccess={reload}
                 showNoti={(status, mes) => setNotification({ open: true, status, mes })}
+            />
+
+            {showEditMakeupPopup && activeLessonObj && (
+                <FlexiblePopup
+                    open={showEditMakeupPopup}
+                    onClose={() => setShowEditMakeupPopup(false)}
+                    title="Chỉnh sửa buổi học bù"
+                    width={600}
+                    renderItemList={() => (
+                        <LessonForm
+                            mode="edit"
+                            course={data}
+                            lesson={activeLessonObj}
+                            allTeachers={users || []}
+                            allRooms={allRooms}
+                            topicMap={topicMap}
+                            onCancel={() => setShowEditMakeupPopup(false)}
+                            onDone={async (_, ok, mes) => {
+                                setNotification({ open: true, status: ok, mes });
+                                if (ok) {
+                                    setShowEditMakeupPopup(false);
+                                    await reloadCourse(data._id, data.ID);
+                                    router.refresh();
+                                }
+                            }}
+                        />
+                    )}
+                />
+            )}
+
+            <AlertPopup
+                open={removeMakeupTarget.open}
+                onClose={() => setRemoveMakeupTarget({ open: false, student: null, checkin: 0 })}
+                title="Xác nhận xóa khỏi buổi học bù"
+                type="warning"
+                content={
+                    <div className="flex flex-col gap-2">
+                        <p className="text-sm text-[var(--text-primary)]">
+                            Bạn có chắc muốn xóa học sinh <b>{removeMakeupTarget.student?.Name} ({removeMakeupTarget.student?.ID})</b> khỏi buổi học bù này?
+                        </p>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                            Học sinh vẫn được giữ nguyên trong khóa học <b>{data?.ID}</b> và các buổi học khác.
+                        </p>
+                        {removeMakeupTarget.checkin > 0 && (
+                            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                                Lưu ý: Học sinh này đã có dữ liệu điểm danh ở buổi học bù này. Xóa sẽ xóa luôn dữ liệu điểm danh của buổi bù.
+                            </p>
+                        )}
+                    </div>
+                }
+                actions={
+                    <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                        <button
+                            className="px-3 py-2 border border-gray-200 rounded bg-white text-sm outline-none text-gray-700 cursor-pointer hover:bg-gray-50 transition-colors"
+                            onClick={() => setRemoveMakeupTarget({ open: false, student: null, checkin: 0 })}
+                        >
+                            Hủy bỏ
+                        </button>
+                        <button
+                            className="px-3 py-2 rounded bg-[var(--red)] text-white text-sm font-medium border-none cursor-pointer hover:opacity-90 transition-colors"
+                            onClick={handleConfirmRemoveFromMakeup}
+                        >
+                            Xóa khỏi buổi bù
+                        </button>
+                    </div>
+                }
             />
         </div>
     )

@@ -124,7 +124,7 @@ const ScheduleTable = React.memo(({ course, onEdit, onDelete, onMakeup }) => {
         </div>
     );
 });
-const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCancel, initialStudents = [], allTeachers, allRooms, topicMap }) => {
+export const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCancel, initialStudents = [], allTeachers, allRooms, topicMap }) => {
     const isEditMode = mode === 'edit';
     const isMakeupLesson = mode === 'makeup' || lesson?.Type === 'Học bù';
 
@@ -187,7 +187,7 @@ const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCanc
     const studentAbsenceMap = useMemo(() => {
         const map = new Map();
         toArr(course.Student).forEach(st => {
-            const absentCount = (st.Learn || []).filter(l => l.Checkin === 2 || l.Checkin === 3).length;
+            const absentCount = (st.Learn || []).filter(l => Number(l.Checkin) === 2 || Number(l.Checkin) === 3).length;
             map.set(st.ID, absentCount);
         });
         return map;
@@ -200,7 +200,7 @@ const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCanc
     // Điền sẵn thông tin thông minh
     const initialFormState = useMemo(() => {
         const defaultDay = isEditMode
-            ? (lesson.Day ? lesson.Day.split('T')[0] : '')
+            ? (lesson.Day ? String(lesson.Day).split('T')[0] : '')
             : defaultMakeupDate;
 
         const defaultStart = isEditMode
@@ -225,13 +225,13 @@ const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCanc
 
         let defaultStudents = [];
         if (isEditMode) {
-            defaultStudents = toArr(course.Student).filter(s => s.Learn?.some(l => l.Lesson === lesson._id)).map(s => s.ID);
+            defaultStudents = toArr(course.Student)
+                .filter(s => s.Learn?.some(l => String(l.Lesson) === String(lesson._id)))
+                .map(s => s.ID);
         } else if (initialStudents.length > 0) {
             defaultStudents = initialStudents;
-        } else if (absentStudentIds.length > 0) {
-            defaultStudents = absentStudentIds;
         } else {
-            defaultStudents = toArr(course.Student).map(s => s.ID);
+            defaultStudents = [];
         }
 
         return {
@@ -243,13 +243,13 @@ const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCanc
             Room: defaultRoom,
             Students: defaultStudents,
         };
-    }, [isEditMode, lesson, lastLesson, course.TeacherHR, course.Student, courseTeachers, allRooms, initialStudents, absentStudentIds, defaultMakeupDate]);
+    }, [isEditMode, lesson, lastLesson, course.TeacherHR, course.Student, courseTeachers, allRooms, initialStudents, defaultMakeupDate]);
 
     const [form, setForm] = useState(initialFormState);
     const [open, setOpen] = useState({ topic: false, teacher: false, assist: false, room: false });
     const [saving, setSaving] = useState(false);
     const [studentSearch, setStudentSearch] = useState('');
-    const isStudentListLocked = useMemo(() => mode === 'makeup' && initialStudents.length > 0, [mode, initialStudents]);
+    const isStudentListLocked = false;
 
     useEffect(() => {
         if (!form.Teacher && initialFormState.Teacher) {
@@ -285,7 +285,7 @@ const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCanc
             onDone(null, false, 'Vui lòng nhập đủ thông tin bắt buộc (Chủ đề, Ngày, Giờ, Giáo viên, Phòng học).');
             return;
         }
-        if (form.Students.length === 0) {
+        if (!isEditMode && form.Students.length === 0) {
             onDone(null, false, isMakeupLesson ? 'Vui lòng chọn ít nhất 1 học sinh tham gia buổi học bù.' : 'Vui lòng chọn ít nhất 1 học sinh tham gia buổi học.');
             return;
         }
@@ -298,15 +298,36 @@ const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone, onCanc
         const teachingAsEntry = allTeachers.find(t => t.name === form.TeachingAs);
         const topicEntry = topicMap.get(form.Topic);
 
-        const [h, m] = form.Start.split(':').map(Number);
-        const totalMin = (h || 0) * 60 + (m || 0) + (topicEntry?.Period || lesson?.LessonDetails?.Period || 0) * 45;
-        const endH = String(Math.floor(totalMin / 60)).padStart(2, '0');
-        const endM = String(totalMin % 60).padStart(2, '0');
+        let computedTime = '';
+        if (form.Start) {
+            const [h, m] = form.Start.split(':').map(Number);
+            let durationMin = (topicEntry?.Period || lesson?.LessonDetails?.Period || 0) * 45;
+            if (!durationMin && lesson?.Time && lesson.Time.includes('-')) {
+                const [oldStart, oldEnd] = lesson.Time.split('-');
+                const [oh1, om1] = (oldStart || '').split(':').map(Number);
+                const [oh2, om2] = (oldEnd || '').split(':').map(Number);
+                const diff = (oh2 * 60 + om2) - (oh1 * 60 + om1);
+                if (!isNaN(diff) && diff > 0) durationMin = diff;
+            }
+            const totalMin = ((h || 0) * 60 + (m || 0) + durationMin) % 1440;
+            const endH = String(Math.floor(totalMin / 60)).padStart(2, '0');
+            const endM = String(totalMin % 60).padStart(2, '0');
+            computedTime = `${form.Start}-${endH}:${endM}`;
+        }
+
+        const updateData = {
+            ...form,
+            Day: form.Day || undefined,
+            Room: isEditMode && !form.Room ? undefined : form.Room,
+            Teacher: teacherEntry?._id || undefined,
+            TeachingAs: teachingAsEntry?._id || null,
+            Time: computedTime || undefined,
+        };
 
         let payload = {
             courseId: course._id,
             student: form.Students || [],
-            data: { ...form, Teacher: teacherEntry?._id, TeachingAs: teachingAsEntry?._id, Time: `${form.Start}-${endH}:${endM}` }
+            data: updateData,
         };
         if (isEditMode) {
             payload.detailId = lesson._id;
@@ -666,8 +687,17 @@ export default function Calendar({ course }) {
     const handleFormDone = useCallback((_, ok, mes) => handleApiResponse(ok, mes), [handleApiResponse]);
 
     const openMakeupForCancelled = useCallback((lesson) => {
-        const studentIds = toArr(course.Student).filter(s => s.Learn?.some(l => l.Lesson === lesson._id)).map(s => s.ID);
-        handleOpenPopup('makeup', { initialStudents: studentIds });
+        if (lesson?.Type === 'Báo nghỉ') {
+            const studentIds = toArr(course.Student)
+                .filter(s => s.Learn?.some(l => String(l.Lesson) === String(lesson._id)))
+                .map(s => s.ID);
+            handleOpenPopup('makeup', { initialStudents: studentIds });
+            return;
+        }
+        const absentIds = toArr(course.Student)
+            .filter(s => s.Learn?.some(l => String(l.Lesson) === String(lesson._id) && (Number(l.Checkin) === 2 || Number(l.Checkin) === 3)))
+            .map(s => s.ID);
+        handleOpenPopup('makeup', { initialStudents: absentIds });
     }, [course.Student, handleOpenPopup]);
 
     const renderPopupContent = () => {

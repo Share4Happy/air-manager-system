@@ -40,8 +40,9 @@ export async function POST(request, { params }) {
             return jsonRes(200, { status: true, mes: 'Tất cả học sinh đã có trong khóa học.' });
         }
 
-        // Khởi tạo mảng Learn đầy đủ cho tất cả các buổi học trong khóa
-        const initialLearn = (course.Detail || []).map(d => ({
+        // Khởi tạo mảng Learn cho các buổi học chính thức (không tự thêm vào buổi học bù cũ)
+        const officialDetails = (course.Detail || []).filter(d => d.Type !== 'Học bù' && d.Type !== 'makeup');
+        const initialLearn = officialDetails.map(d => ({
             Lesson: d._id,
             Checkin: 0,
             Cmt: [],
@@ -63,10 +64,11 @@ export async function POST(request, { params }) {
             return { updateOne: { filter: { ID: studentId }, update: { $push: { Course: newCourseEntry, Status: newLearningStatus } } } };
         });
 
-        // Insert Attendances into LMS collection (nếu có Session docs hoặc fallback Course.Detail)
-        const sessionList = sessions.length > 0
-            ? sessions
-            : (course.Detail || []).map((d, i) => ({ _id: d._id, buoi: i + 1 }));
+        // Insert Attendances into LMS collection (loại trừ các buổi học bù cũ)
+        const officialSessions = sessions.filter(s => s.type !== 'Học bù' && s.type !== 'makeup');
+        const sessionList = officialSessions.length > 0
+            ? officialSessions
+            : officialDetails.map((d, i) => ({ _id: d._id, buoi: i + 1 }));
 
         const attDocs = [];
         newStudentIDsToAdd.forEach(studentId => {
