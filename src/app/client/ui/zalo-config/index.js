@@ -27,9 +27,11 @@ function ZaloAvatar({ src, alt, size = 52, className = '' }) {
 export default function ZaloConfig({ zaloData = [] }) {
     const router = useRouter();
     const [subTab, setSubTab] = useState('account'); // 'account' | 'groups' | 'history'
-    const [account, setAccount] = useState(() => zaloData.find(z => z.authType === 'zalo_web') || zaloData[0] || null);
-    const [estimate, setEstimate] = useState(null);
-    const [groups, setGroups] = useState(() => (zaloData.find(z => z.authType === 'zalo_web')?.knownGroups || []));
+    const [accounts, setAccounts] = useState(() => Array.isArray(zaloData) ? zaloData : []);
+    const [selectedAccountId, setSelectedAccountId] = useState(() => {
+        const first = zaloData.find(z => z.sessionStatus === 'active') || zaloData[0];
+        return first?._id || '';
+    });
     const [checking, setChecking] = useState(false);
     const [refreshingGroups, setRefreshingGroups] = useState(false);
     const [loggingOut, setLoggingOut] = useState(false);
@@ -39,18 +41,32 @@ export default function ZaloConfig({ zaloData = [] }) {
     const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
     const [notification, setNotification] = useState({ open: false, status: true, mes: '' });
 
+    const account = accounts.find(a => String(a._id) === String(selectedAccountId)) || accounts[0] || null;
+    const estimate = account?.estimate || null;
+    const groups = Array.isArray(account?.knownGroups) ? account.knownGroups : [];
+
     const showNoti = useCallback((status, mes) => {
         setNotification({ open: true, status, mes });
     }, []);
 
-    const fetchStatus = useCallback(async () => {
+    const fetchStatus = useCallback(async (preferId = null) => {
         try {
-            const res = await fetch('/api/zalo/web/status');
+            const res = await fetch('/api/zalo/web/status', { cache: 'no-store' });
             const json = await res.json();
             if (json.success) {
-                setAccount(json.data || null);
-                setEstimate(json.estimate || null);
-                setGroups(Array.isArray(json.data?.knownGroups) ? json.data.knownGroups : []);
+                const list = Array.isArray(json.accounts) ? json.accounts : (json.data ? [json.data] : []);
+                setAccounts(list);
+                if (preferId && list.some(a => String(a._id) === String(preferId))) {
+                    setSelectedAccountId(String(preferId));
+                } else if (list.length > 0) {
+                    setSelectedAccountId(prev =>
+                        (prev && list.some(a => String(a._id) === String(prev)))
+                            ? prev
+                            : String((list.find(a => a.sessionStatus === 'active') || list[0])._id)
+                    );
+                } else {
+                    setSelectedAccountId('');
+                }
             }
         } catch {
             // ignore
@@ -62,23 +78,21 @@ export default function ZaloConfig({ zaloData = [] }) {
     }, [fetchStatus]);
 
     const handleCheckSession = async () => {
+        if (!account?._id) return;
         setChecking(true);
         try {
             const res = await fetch('/api/zalo/web/check-session', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ accountId: account?._id }),
+                body: JSON.stringify({ accountId: account._id }),
             });
             const json = await res.json();
-            if (json.estimate) setEstimate(json.estimate);
             if (json.active) {
                 showNoti(true, json.message || 'Phiên Zalo Web đang hoạt động bình thường.');
-                if (Array.isArray(json.data?.knownGroups)) setGroups(json.data.knownGroups);
-                await fetchStatus();
             } else {
                 showNoti(false, json.message || 'Phiên Zalo Web chưa kích hoạt hoặc đã hết hạn.');
-                await fetchStatus();
             }
+            await fetchStatus(account._id);
         } catch (err) {
             showNoti(false, err?.message || 'Lỗi kiểm tra phiên Zalo Web.');
         } finally {
@@ -87,13 +101,15 @@ export default function ZaloConfig({ zaloData = [] }) {
     };
 
     const handleRefreshGroups = async () => {
+        if (!account?._id) return;
         setRefreshingGroups(true);
         try {
-            const q = account?._id ? `?accountId=${account._id}` : '';
-            const res = await fetch(`/api/zalo/web/groups${q}`);
+            const res = await fetch(`/api/zalo/web/groups?accountId=${account._id}`);
             const json = await res.json();
             if (json.success && Array.isArray(json.data)) {
-                setGroups(json.data);
+                setAccounts(prev => prev.map(a =>
+                    String(a._id) === String(account._id) ? { ...a, knownGroups: json.data } : a
+                ));
                 showNoti(true, `Đã quét được ${json.data.length} nhóm Zalo.`);
             } else {
                 showNoti(false, json.message || 'Không thể quét danh sách nhóm Zalo.');
@@ -106,18 +122,19 @@ export default function ZaloConfig({ zaloData = [] }) {
     };
 
     const handleLogout = async () => {
-        if (!confirm('Bạn có chắc muốn đăng xuất phiên Zalo Web hiện tại?')) return;
+        if (!account?._id) return;
+        if (!confirm(`Bạn có chắc muốn đăng xuất phiên Zalo Web "${account.name}"?`)) return;
         setLoggingOut(true);
         try {
             const res = await fetch('/api/zalo/web/logout', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ accountId: account?._id }),
+                body: JSON.stringify({ accountId: account._id }),
             });
             const json = await res.json();
             showNoti(Boolean(json.success), json.message || 'Đã đăng xuất.');
             if (json.success) {
-                await fetchStatus();
+                await fetchStatus(account._id);
                 router.refresh();
             }
         } catch (err) {
@@ -166,7 +183,49 @@ export default function ZaloConfig({ zaloData = [] }) {
                         Lịch sử gửi tin
                     </button>
                 </div>
+
+                <button
+                    type="button"
+                    onClick={() => setShowQrModal(true)}
+                    className="px-3.5 py-1.5 rounded-lg bg-[var(--main_d)] hover:bg-[var(--main_b)] text-white text-xs font-semibold border-none cursor-pointer transition-colors shadow-xs whitespace-nowrap"
+                >
+                    + Thêm tài khoản QR
+                </button>
             </div>
+
+            {/* Multi-account switcher */}
+            {accounts.length > 0 && (
+                <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                    {accounts.map(acc => {
+                        const isSelected = String(acc._id) === String(account?._id);
+                        const accActive = acc.sessionStatus === 'active';
+                        return (
+                            <button
+                                key={acc._id}
+                                type="button"
+                                onClick={() => setSelectedAccountId(String(acc._id))}
+                                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border text-left cursor-pointer shrink-0 transition-all ${isSelected ? 'bg-blue-50 border-[var(--main_d)] shadow-xs' : 'bg-white border-gray-200 hover:bg-gray-50'}`}
+                            >
+                                <ZaloAvatar
+                                    src={acc.avt}
+                                    alt={acc.name}
+                                    size={26}
+                                    className="w-6.5 h-6.5 rounded-full object-cover border border-gray-200 shrink-0"
+                                />
+                                <div className="min-w-0">
+                                    <p className="text-xs font-semibold text-gray-800 max-w-[140px] truncate flex items-center gap-1.5">
+                                        <span>{acc.name || 'Zalo Web'}</span>
+                                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${accActive ? 'bg-emerald-500' : (acc.sessionStatus === 'expired' ? 'bg-rose-500' : 'bg-gray-400')}`} />
+                                    </p>
+                                    <p className="text-[10px] text-gray-500 font-mono leading-none mt-0.5">
+                                        {acc.phoneMasked || (accActive ? 'Đang hoạt động' : 'Chưa đăng nhập')}
+                                    </p>
+                                </div>
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
 
             {subTab === 'account' && (
                 <div className="flex flex-col gap-3">
@@ -398,8 +457,8 @@ export default function ZaloConfig({ zaloData = [] }) {
                 onClose={() => setShowQrModal(false)}
                 showNoti={showNoti}
                 onSuccess={async (payload) => {
-                    if (payload?.groups) setGroups(payload.groups);
-                    await fetchStatus();
+                    const newAccId = payload?.account?._id || null;
+                    await fetchStatus(newAccId);
                     router.refresh();
                 }}
             />
@@ -407,6 +466,8 @@ export default function ZaloConfig({ zaloData = [] }) {
             <TestSendModal
                 open={showTestModal}
                 onClose={() => setShowTestModal(false)}
+                accountId={account?._id || ''}
+                accountName={account?.name || ''}
                 groups={groups}
                 initialGroup={testInitialGroup}
                 showNoti={showNoti}

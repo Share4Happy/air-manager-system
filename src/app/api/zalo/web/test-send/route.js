@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import connectDB from '@/config/connectDB';
 import Logs from '@/models/log';
+import ZaloAccount from '@/models/zalo';
 import { authorize } from '@/utils/authorize';
 import { getActiveZaloAccount, sendByPhone, sendToGroup, sendResponseOk, sendResponseError } from '@/function/zalo-sender';
 
@@ -17,6 +18,7 @@ export async function POST(req) {
         const text = String(body?.text || '').trim();
         const imageDataUrl = String(body?.imageDataUrl || '').trim();
         const imageName = String(body?.imageName || '').trim();
+        const accountId = body?.accountId ? String(body.accountId).trim() : '';
 
         if (!text && !imageDataUrl) {
             return NextResponse.json({ success: false, message: 'Vui lòng nhập nội dung tin nhắn hoặc chọn ảnh.' }, { status: 400 });
@@ -29,7 +31,12 @@ export async function POST(req) {
         }
 
         await connectDB();
-        const account = await getActiveZaloAccount();
+        const account = accountId
+            ? await ZaloAccount.findById(accountId).lean()
+            : await getActiveZaloAccount();
+        if (!account) {
+            return NextResponse.json({ success: false, message: 'Không tìm thấy tài khoản Zalo đã chọn.' }, { status: 404 });
+        }
 
         const resp = targetType === 'group'
             ? await sendToGroup(account._id, { groupId, text, imageDataUrl, imageName, waitIfLimited: false })

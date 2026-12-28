@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import CenterPopup from '@/components/(features)/(popup)/popup_center';
 import Title from '@/components/(features)/(popup)/title';
 
-export default function TestSendModal({ open, onClose, groups = [], initialGroup = null, showNoti, onSent }) {
+export default function TestSendModal({ open, onClose, accountId = '', accountName = '', groups = [], initialGroup = null, showNoti, onSent }) {
     const [targetType, setTargetType] = useState(initialGroup ? 'group' : 'phone');
     const [phone, setPhone] = useState('');
     const [groupId, setGroupId] = useState(initialGroup?.groupId || '');
@@ -58,6 +58,7 @@ export default function TestSendModal({ open, onClose, groups = [], initialGroup
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
+                    accountId,
                     targetType,
                     phone: phone.trim(),
                     groupId,
@@ -83,7 +84,7 @@ export default function TestSendModal({ open, onClose, groups = [], initialGroup
 
     return (
         <CenterPopup open={open} onClose={onClose} size="md">
-            <Title content="Gửi thử tin nhắn Zalo Web" click={onClose} />
+            <Title content={`Gửi thử tin nhắn Zalo Web${accountName ? ` - ${accountName}` : ''}`} click={onClose} />
             <form onSubmit={handleSend} className="p-4 flex flex-col gap-3">
                 <div className="flex gap-4">
                     <label className="flex items-center gap-1.5 text-xs font-medium cursor-pointer">

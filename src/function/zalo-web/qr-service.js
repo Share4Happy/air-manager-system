@@ -342,11 +342,8 @@ async function saveSingleZaloWebAccount({ uid, displayName, phoneNumber, avatar,
     const safeAvatar = sanitizeAvatarUrl(avatar);
     const cookieExpDate = cookieExpiresAt > 0 ? new Date(cookieExpiresAt * 1000) : null;
 
-    // Single-account mode: reuse existing zalo_web account (or any first account) so there is one clean active account.
-    let existing = await ZaloAccount.findOne({ authType: 'zalo_web' }).sort({ createdAt: 1 });
-    if (!existing) {
-        existing = await ZaloAccount.findOne({}).sort({ createdAt: 1 });
-    }
+    // Multi-account mode: match by UID (update existing session if same Zalo account, otherwise create new)
+    let existing = uid ? await ZaloAccount.findOne({ uid: String(uid) }) : null;
 
     const fields = {
         authType: 'zalo_web',

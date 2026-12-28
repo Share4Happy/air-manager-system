@@ -11,37 +11,43 @@ export async function GET(req) {
 
     try {
         await connectDB();
-        const account = await ZaloAccount.findOne({ authType: 'zalo_web' })
-            .sort({ sessionActivatedAt: -1, createdAt: 1 })
-            .select('_id name uid phone phoneMasked avt sessionStatus sessionActivatedAt cookieExpiresAt knownGroups rateLimitPerMinute minDelayMs is_active')
+        const rawAccounts = await ZaloAccount.find({})
+            .sort({ sessionStatus: 1, sessionActivatedAt: -1, createdAt: 1 })
+            .select('_id name uid phone phoneMasked avt authType sessionStatus sessionActivatedAt cookieExpiresAt knownGroups rateLimitPerMinute minDelayMs is_active')
             .lean();
 
-        if (!account) {
+        if (!rawAccounts || rawAccounts.length === 0) {
             return NextResponse.json({
                 success: true,
+                accounts: [],
                 data: null,
                 estimate: buildSessionExpiryEstimate(null, null),
             });
         }
 
-        const estimate = buildSessionExpiryEstimate(account.sessionActivatedAt, account.cookieExpiresAt);
+        const accounts = rawAccounts.map(account => ({
+            _id: String(account._id),
+            name: account.name || '',
+            uid: account.uid || '',
+            phoneMasked: account.phoneMasked || (account.phone ? maskPhone(account.phone) : ''),
+            avt: account.avt || '',
+            authType: account.authType || 'zalo_web',
+            sessionStatus: account.sessionStatus || 'logged_out',
+            sessionActivatedAt: account.sessionActivatedAt,
+            cookieExpiresAt: account.cookieExpiresAt,
+            knownGroups: Array.isArray(account.knownGroups) ? account.knownGroups : [],
+            rateLimitPerMinute: account.rateLimitPerMinute || 10,
+            minDelayMs: account.minDelayMs || 2000,
+            is_active: Boolean(account.is_active),
+            estimate: buildSessionExpiryEstimate(account.sessionActivatedAt, account.cookieExpiresAt),
+        }));
+
+        const primary = accounts.find(a => a.sessionStatus === 'active') || accounts[0];
         return NextResponse.json({
             success: true,
-            data: {
-                _id: String(account._id),
-                name: account.name || '',
-                uid: account.uid || '',
-                phoneMasked: account.phoneMasked || (account.phone ? maskPhone(account.phone) : ''),
-                avt: account.avt || '',
-                sessionStatus: account.sessionStatus || 'logged_out',
-                sessionActivatedAt: account.sessionActivatedAt,
-                cookieExpiresAt: account.cookieExpiresAt,
-                knownGroups: Array.isArray(account.knownGroups) ? account.knownGroups : [],
-                rateLimitPerMinute: account.rateLimitPerMinute || 10,
-                minDelayMs: account.minDelayMs || 2000,
-                is_active: Boolean(account.is_active),
-            },
-            estimate,
+            accounts,
+            data: primary,
+            estimate: primary.estimate,
         });
     } catch (err) {
         return NextResponse.json({ success: false, message: err?.message || 'Lỗi tải trạng thái Zalo Web.' }, { status: 500 });
