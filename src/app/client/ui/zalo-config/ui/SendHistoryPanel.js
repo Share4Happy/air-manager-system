@@ -23,6 +23,7 @@ function fmtDateTime(val) {
 export default function SendHistoryPanel({ refreshKey = 0 }) {
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [errorMsg, setErrorMsg] = useState('');
     const [search, setSearch] = useState('');
     const [status, setStatus] = useState('');
     const [actionType, setActionType] = useState('');
@@ -32,6 +33,7 @@ export default function SendHistoryPanel({ refreshKey = 0 }) {
 
     const fetchLogs = useCallback(async () => {
         setLoading(true);
+        setErrorMsg('');
         try {
             const params = new URLSearchParams({
                 page: String(page),
@@ -41,14 +43,16 @@ export default function SendHistoryPanel({ refreshKey = 0 }) {
             if (status) params.set('status', status);
             if (actionType) params.set('actionType', actionType);
 
-            const res = await fetch(`/api/zalo/bot-logs?${params.toString()}`);
+            const res = await fetch(`/api/bot-logs?${params.toString()}`, { cache: 'no-store' });
             const json = await res.json();
             if (json.success) {
                 setItems(Array.isArray(json.data) ? json.data : []);
                 setPagination(json.pagination || { page: 1, totalPages: 1, total: 0 });
+            } else {
+                setErrorMsg(json.error || json.message || 'Không thể tải lịch sử gửi tin.');
             }
-        } catch {
-            // ignore
+        } catch (err) {
+            setErrorMsg(err?.message || 'Lỗi kết nối khi tải lịch sử gửi tin.');
         } finally {
             setLoading(false);
         }
@@ -107,6 +111,12 @@ export default function SendHistoryPanel({ refreshKey = 0 }) {
                     <option value="failed">Thất bại</option>
                 </select>
             </div>
+
+            {errorMsg && (
+                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                    {errorMsg}
+                </div>
+            )}
 
             <div className="overflow-x-auto border border-gray-200 rounded-lg bg-white">
                 <table className="w-full text-xs text-left">

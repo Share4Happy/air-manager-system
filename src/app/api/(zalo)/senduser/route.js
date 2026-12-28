@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import PostStudent from '@/models/student';
+import Logs from '@/models/log';
 import connectToDB from '@/config/connectDB';
 import { sendByPhone, getActiveZaloAccount, extractSendUid, sendResponseOk, sendResponseError } from '@/function/zalo-sender';
 import { authorize } from '@/utils/authorize';
@@ -58,7 +59,33 @@ export async function POST(request) {
             text: personalizedMessage,
         });
 
-        if (sendResponseOk(response)) {
+        const ok = sendResponseOk(response);
+        const errMsg = sendResponseError(response);
+        try {
+            await Logs.create({
+                status: {
+                    status: ok,
+                    message: ok ? 'Gửi tin nhắn thành công' : (errMsg || 'Zalo Web gửi tin nhắn thất bại.'),
+                    data: {
+                        error_code: ok ? 0 : -1,
+                        error_message: ok ? '' : errMsg,
+                        message: personalizedMessage,
+                        targetType: 'phone',
+                        recipients: [student.Phone],
+                        recipientNames: [student.Name || student.ID || student.Phone],
+                    },
+                },
+                type: 'sendMessage',
+                createBy: auth.user?.id || auth.user?._id,
+                student: student._id,
+                zalo: zaloAccount._id,
+                schedule: null,
+            });
+        } catch (logErr) {
+            console.error('[senduser] log error:', logErr.message);
+        }
+
+        if (ok) {
             const resolvedUid = extractSendUid(response) || student.Uid;
             if (!student.Uid && resolvedUid) {
                 await PostStudent.updateOne(

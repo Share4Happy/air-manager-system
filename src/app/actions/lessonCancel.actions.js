@@ -455,6 +455,28 @@ export async function sendTestCareNotificationAction(formData) {
             const resp = await sendToGroup(zalo._id, { groupId: testGroupId, text, waitIfLimited: false });
             const ok = sendResponseOk(resp);
             const errMsg = sendResponseError(resp);
+            try {
+                await Logs.create({
+                    status: {
+                        status: ok,
+                        message: ok ? 'Gửi thử thông báo nghỉ vào nhóm thành công' : (errMsg || 'Gửi thử nhóm thất bại'),
+                        data: {
+                            error_code: ok ? 0 : -1,
+                            error_message: ok ? '' : errMsg,
+                            message: text,
+                            targetType: 'group',
+                            recipients: [testGroupId],
+                            recipientNames: [testGroupName || `Nhóm ${testGroupId}`],
+                        },
+                    },
+                    type: 'sendCare',
+                    createBy: auth.user.id,
+                    zalo: zaloId,
+                    schedule: null,
+                });
+            } catch (logErr) {
+                console.error('[sendTestCare group] log error:', logErr.message);
+            }
             if (!ok) return { status: false, message: `Gửi thử nhóm thất bại: ${errMsg || 'Lỗi từ dịch vụ Zalo'}` };
             return { status: true, message: `Đã gửi tin thử nghiệm thành công vào nhóm "${testGroupName || testGroupId}".` };
         }
@@ -470,6 +492,29 @@ export async function sendTestCareNotificationAction(formData) {
         const resp = await sendByPhone(zalo._id, { phone: testPhone, text, waitIfLimited: false });
         const ok = sendResponseOk(resp);
         const errMsg = sendResponseError(resp);
+
+        try {
+            await Logs.create({
+                status: {
+                    status: ok,
+                    message: ok ? 'Gửi thử thông báo nghỉ thành công' : (errMsg || 'Gửi thử thất bại'),
+                    data: {
+                        error_code: ok ? 0 : -1,
+                        error_message: ok ? '' : errMsg,
+                        message: text,
+                        targetType: 'phone',
+                        recipients: [testPhone],
+                        recipientNames: [testPhone],
+                    },
+                },
+                type: 'sendCare',
+                createBy: auth.user.id,
+                zalo: zaloId,
+                schedule: null,
+            });
+        } catch (logErr) {
+            console.error('[sendTestCare phone] log error:', logErr.message);
+        }
 
         if (!ok) {
             return { status: false, message: `Gửi tin thử nghiệm thất bại: ${errMsg || 'Lỗi từ dịch vụ Zalo'}` };

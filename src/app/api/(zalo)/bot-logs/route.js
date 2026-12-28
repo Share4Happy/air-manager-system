@@ -1,6 +1,11 @@
 import { NextResponse } from 'next/server'
 import connectDB from '@/config/connectDB'
 import Logs from '@/models/log'
+import '@/models/zalo'
+import '@/models/customer'
+import '@/models/student'
+import '@/models/users'
+import '@/models/schedule'
 import { authorize } from '@/utils/authorize'
 import mongoose from 'mongoose'
 
