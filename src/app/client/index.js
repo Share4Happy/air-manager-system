@@ -7,6 +7,7 @@ const CLIENT_TABS = [
     { id: 'lesson-cancel', label: 'Chăm sóc lớp học' },
     { id: 'care', label: 'Chăm sóc' },
     { id: 'zalo-config', label: 'Cấu hình Zalo' },
+    { id: 'zalo-history', label: 'Lịch sử gửi tin' },
 ];
 import CustomerTable from './ui/table';
 import FilterControls from "./ui/filter";
@@ -19,6 +20,7 @@ import SettingVariant from './ui/variant';
 import SettingZaloRoles from './ui/zalos';
 import ActionHistory from './ui/hisotry';
 import ZaloConfig from './ui/zalo-config';
+import SendHistoryPanel from './ui/zalo-config/ui/SendHistoryPanel';
 import LessonCancelTab from './ui/lesson-cancel';
 
 function TableSkeleton() {
@@ -28,6 +30,7 @@ export default function CustomerView({ c, running, initialResult, user, sources,
     const [selectedCustomers, setSelectedCustomers] = useState(new Map());
     const [viewMode, setViewMode] = useState('manage');
     const [activeTab, setActiveTab] = useState('lesson-cancel');
+    const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
 
     const handleActionComplete = () => {
         setSelectedCustomers(new Map());
@@ -112,8 +115,10 @@ export default function CustomerView({ c, running, initialResult, user, sources,
                 </>
             ) : activeTab === 'lesson-cancel' ? (
                 <LessonCancelTab user={user} users={users} zaloData={zaloData} />
+            ) : activeTab === 'zalo-history' ? (
+                <SendHistoryPanel refreshKey={historyRefreshKey} />
             ) : (
-                <ZaloConfig zaloData={zaloData} allUsers={users} />
+                <ZaloConfig zaloData={zaloData} allUsers={users} onSent={() => setHistoryRefreshKey(k => k + 1)} />
             )}
         </div>
     );

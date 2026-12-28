@@ -6,7 +6,6 @@ import Noti from '@/components/(features)/(noti)/noti';
 import { defaultAvatarUrl } from '@/function';
 import QrLoginModal from './ui/QrLoginModal';
 import GroupsPanel from './ui/GroupsPanel';
-import SendHistoryPanel from './ui/SendHistoryPanel';
 import TestSendModal from './ui/TestSendModal';
 
 function ZaloAvatar({ src, alt, size = 52, className = '' }) {
@@ -24,9 +23,8 @@ function ZaloAvatar({ src, alt, size = 52, className = '' }) {
     );
 }
 
-export default function ZaloConfig({ zaloData = [] }) {
+export default function ZaloConfig({ zaloData = [], onSent }) {
     const router = useRouter();
-    const [subTab, setSubTab] = useState('account'); // 'account' | 'groups' | 'history'
     const [accounts, setAccounts] = useState(() => Array.isArray(zaloData) ? zaloData : []);
     const [selectedAccountId, setSelectedAccountId] = useState(() => {
         const first = zaloData.find(z => z.sessionStatus === 'active') || zaloData[0];
@@ -38,7 +36,6 @@ export default function ZaloConfig({ zaloData = [] }) {
     const [showQrModal, setShowQrModal] = useState(false);
     const [showTestModal, setShowTestModal] = useState(false);
     const [testInitialGroup, setTestInitialGroup] = useState(null);
-    const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
     const [notification, setNotification] = useState({ open: false, status: true, mes: '' });
 
     const account = accounts.find(a => String(a._id) === String(selectedAccountId)) || accounts[0] || null;
@@ -158,44 +155,9 @@ export default function ZaloConfig({ zaloData = [] }) {
 
     return (
         <div className="flex flex-col gap-3 flex-1">
-            {/* Sub-navigation */}
-            <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex gap-1 bg-[var(--bg-primary)] rounded-lg border border-[var(--border-color)] p-1 overflow-x-auto shadow-xs">
-                    <button
-                        type="button"
-                        onClick={() => setSubTab('account')}
-                        className={`px-3.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer border-none whitespace-nowrap transition-all ${subTab === 'account' ? 'bg-[var(--main_d)] text-white shadow-xs' : 'text-[var(--text-secondary)] hover:bg-[var(--hover)] bg-transparent'}`}
-                    >
-                        Tài khoản &amp; Đăng nhập QR
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setSubTab('groups')}
-                        className={`px-3.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer border-none whitespace-nowrap transition-all ${subTab === 'groups' ? 'bg-[var(--main_d)] text-white shadow-xs' : 'text-[var(--text-secondary)] hover:bg-[var(--hover)] bg-transparent'}`}
-                    >
-                        Nhóm Zalo ({groups.length})
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setSubTab('history')}
-                        className={`px-3.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer border-none whitespace-nowrap transition-all ${subTab === 'history' ? 'bg-[var(--main_d)] text-white shadow-xs' : 'text-[var(--text-secondary)] hover:bg-[var(--hover)] bg-transparent'}`}
-                    >
-                        Lịch sử gửi tin
-                    </button>
-                </div>
-
-                <button
-                    type="button"
-                    onClick={() => setShowQrModal(true)}
-                    className="px-3.5 py-1.5 rounded-lg bg-[var(--main_d)] hover:bg-[var(--main_b)] text-white text-xs font-semibold border-none cursor-pointer transition-colors shadow-xs whitespace-nowrap"
-                >
-                    + Thêm tài khoản QR
-                </button>
-            </div>
-
-            {/* Multi-account switcher */}
-            {accounts.length > 0 && (
-                <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+            {/* Multi-account switcher + Add QR */}
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 overflow-x-auto pb-0.5 flex-1 min-w-0">
                     {accounts.map(acc => {
                         const isSelected = String(acc._id) === String(account?._id);
                         const accActive = acc.sessionStatus === 'active';
@@ -225,10 +187,17 @@ export default function ZaloConfig({ zaloData = [] }) {
                         );
                     })}
                 </div>
-            )}
 
-            {subTab === 'account' && (
-                <div className="flex flex-col gap-3">
+                <button
+                    type="button"
+                    onClick={() => setShowQrModal(true)}
+                    className="px-3.5 py-2 rounded-lg bg-[var(--main_d)] hover:bg-[var(--main_b)] text-white text-xs font-semibold border-none cursor-pointer transition-colors shadow-xs whitespace-nowrap shrink-0"
+                >
+                    + Thêm tài khoản QR
+                </button>
+            </div>
+
+            <div className="flex flex-col gap-3">
                     {/* Compact safety notice */}
                     <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-amber-50/90 border border-amber-200/80 text-xs text-amber-900">
                         <svg viewBox="0 0 24 24" className="w-4 h-4 text-amber-600 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -299,12 +268,12 @@ export default function ZaloConfig({ zaloData = [] }) {
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                                 <button
                                     type="button"
-                                    onClick={() => setSubTab('groups')}
+                                    onClick={() => document.getElementById('zalo-groups-section')?.scrollIntoView({ behavior: 'smooth' })}
                                     className="text-left p-3 rounded-lg bg-slate-50 hover:bg-blue-50/70 border border-slate-200/80 hover:border-blue-200 transition-colors cursor-pointer"
                                 >
                                     <p className="text-[11px] font-medium text-gray-500">Nhóm Zalo đã quét</p>
                                     <p className="text-lg font-bold text-gray-900 mt-0.5 leading-tight">{groups.length}</p>
-                                    <p className="text-[11px] text-[var(--main_d)] font-medium mt-0.5">Xem danh sách →</p>
+                                    <p className="text-[11px] text-[var(--main_d)] font-medium mt-0.5">Xem danh sách ↓</p>
                                 </button>
 
                                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80">
@@ -433,24 +402,19 @@ export default function ZaloConfig({ zaloData = [] }) {
                         </div>
                     </div>
                 </div>
-            )}
 
-            {subTab === 'groups' && (
-                <GroupsPanel
-                    account={account}
-                    groups={groups}
-                    refreshing={refreshingGroups}
-                    onRefreshGroups={handleRefreshGroups}
-                    onOpenTestGroup={(g) => {
-                        setTestInitialGroup(g);
-                        setShowTestModal(true);
-                    }}
-                />
-            )}
-
-            {subTab === 'history' && (
-                <SendHistoryPanel refreshKey={historyRefreshKey} />
-            )}
+            <GroupsPanel
+                account={account}
+                groups={groups}
+                refreshing={refreshingGroups}
+                onRefreshGroups={handleRefreshGroups}
+                showNoti={showNoti}
+                onSent={() => onSent?.()}
+                onOpenTestGroup={(g) => {
+                    setTestInitialGroup(g);
+                    setShowTestModal(true);
+                }}
+            />
 
             <QrLoginModal
                 open={showQrModal}
@@ -471,9 +435,7 @@ export default function ZaloConfig({ zaloData = [] }) {
                 groups={groups}
                 initialGroup={testInitialGroup}
                 showNoti={showNoti}
-                onSent={() => {
-                    setHistoryRefreshKey(k => k + 1);
-                }}
+                onSent={() => onSent?.()}
             />
 
             <Noti
