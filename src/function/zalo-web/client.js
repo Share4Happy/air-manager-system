@@ -453,3 +453,217 @@ export async function sendFriendRequest(accountId, { phone, uid, message = '', w
         raw: res,
     };
 }
+
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
+function getImageDimensions(buffer, mimeType = '') {
+    try {
+        if (!Buffer.isBuffer(buffer) || buffer.length < 24) return { width: 800, height: 600 };
+        // PNG
+        if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47) {
+            return {
+                width: buffer.readUInt32BE(16) || 800,
+                height: buffer.readUInt32BE(20) || 600,
+            };
+        }
+        // GIF
+        if (buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46) {
+            return {
+                width: buffer.readUInt16LE(6) || 800,
+                height: buffer.readUInt16LE(8) || 600,
+            };
+        }
+        // JPEG
+        if (buffer[0] === 0xFF && buffer[1] === 0xD8) {
+            let offset = 2;
+            while (offset < buffer.length - 9) {
+                if (buffer[offset] !== 0xFF) { offset++; continue; }
+                const marker = buffer[offset + 1];
+                if (marker >= 0xC0 && marker <= 0xC3) {
+                    return {
+                        height: buffer.readUInt16BE(offset + 5) || 600,
+                        width: buffer.readUInt16BE(offset + 7) || 800,
+                    };
+                }
+                const blockLen = buffer.readUInt16BE(offset + 2);
+                if (blockLen < 2) break;
+                offset += 2 + blockLen;
+            }
+        }
+        // WEBP fallback
+        if (mimeType.includes('webp') && buffer.length >= 30 && buffer.toString('ascii', 0, 4) === 'RIFF') {
+            const type = buffer.toString('ascii', 12, 16);
+            if (type === 'VP8X') {
+                return {
+                    width: 1 + buffer.readUIntLE(24, 3),
+                    height: 1 + buffer.readUIntLE(27, 3),
+                };
+            }
+        }
+    } catch {
+        // fallback below
+    }
+    return { width: 800, height: 600 };
+}
+
+async function uploadPhotoToZalo(ctx, { targetId, isGroup, imageBuffer, fileName = 'image.jpg', mimeType = 'image/jpeg' }) {
+    if (!Buffer.isBuffer(imageBuffer) || imageBuffer.length === 0) {
+        throw new Error('Dữ liệu ảnh trống hoặc không hợp lệ.');
+    }
+    if (imageBuffer.length > MAX_PHOTO_BYTES) {
+        throw new Error('Kích thước ảnh vượt quá giới hạn 5 MB.');
+    }
+
+    const fileBase = getServiceBaseUrl(ctx.session, 'file', 'https://tt-files-wpa.chat.zalo.me');
+    const uploadPath = isGroup ? '/api/group/photo_original/upload' : '/api/message/photo_original/upload';
+    const clientId = Date.now();
+    const uploadPayload = {
+        totalChunk: 1,
+        fileName,
+        clientId,
+        totalSize: imageBuffer.length,
+        imei: ctx.session.imei || '',
+        isE2EE: 0,
+        jxl: 0,
+        chunkId: 1,
+        ...(isGroup ? { grid: String(targetId) } : { toid: String(targetId) }),
+    };
+
+    const encryptedParams = aesCbcEncryptBase64(ctx.keyBuf, JSON.stringify(uploadPayload));
+    const qs = new URLSearchParams({
+        zpw_ver: ctx.apiVersion,
+        zpw_type: ctx.apiType,
+        params: encryptedParams,
+    });
+    const url = `${fileBase}${uploadPath}?${qs.toString()}`;
+
+    const formData = new FormData();
+    formData.append('chunkContent', new Blob([imageBuffer], { type: mimeType }), fileName);
+
+    const res = await fetch(url, {
+        method: 'POST',
+        headers: buildApiHeaders(ctx.session),
+        body: formData,
+        cache: 'no-store',
+        signal: AbortSignal.timeout(30000),
+    });
+
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json) {
+        throw new Error(`Tải ảnh lên Zalo lỗi HTTP ${res.status}.`);
+    }
+    const decoded = decryptApiResponse(ctx.keyBuf, json);
+    if (isAuthExpiredError(decoded)) {
+        await markSessionExpired(ctx.account._id);
+    }
+    if (!decoded || decoded.error_code !== 0 || !decoded.data) {
+        throw new Error(decoded?.error_message || `Tải ảnh lên Zalo thất bại (${decoded?.error_code ?? 'unknown'}).`);
+    }
+    return { uploadData: decoded.data, fileBase, clientId };
+}
+
+export async function sendPhotoToUser(accountId, { phone, uid, imageBuffer, fileName, mimeType, caption = '', waitIfLimited = true }) {
+    const ctx = await loadActiveZaloWebAccount(accountId);
+    await acquireSendSlot(ctx.account._id, {
+        maxPerMinute: ctx.account.rateLimitPerMinute,
+        minDelayMs: ctx.account.minDelayMs,
+        waitIfLimited,
+    });
+
+    let targetUid = uid ? String(uid).trim() : '';
+    let targetName = '';
+    if (!targetUid) {
+        if (!phone) throw new Error('Thiếu số điện thoại hoặc UID người nhận.');
+        const found = await findUserByPhone(ctx.account._id, phone);
+        targetUid = found.uid;
+        targetName = found.name;
+    }
+
+    const { width, height } = getImageDimensions(imageBuffer, mimeType);
+    const { uploadData, fileBase, clientId } = await uploadPhotoToZalo(ctx, {
+        targetId: targetUid,
+        isGroup: false,
+        imageBuffer,
+        fileName,
+        mimeType,
+    });
+
+    const sendPayload = {
+        photoId: uploadData.photoId || Math.floor(Date.now() / 1000),
+        clientId: String(uploadData.clientFileId || clientId),
+        desc: String(caption || ''),
+        width,
+        height,
+        toid: targetUid,
+        rawUrl: uploadData.normalUrl || uploadData.hdUrl || '',
+        thumbUrl: uploadData.thumbUrl || uploadData.normalUrl || '',
+        normalUrl: uploadData.normalUrl || '',
+        hdUrl: uploadData.hdUrl || uploadData.normalUrl || '',
+        oriUrl: uploadData.normalUrl || '',
+        hdSize: String(uploadData.hdSize || imageBuffer.length),
+        zsource: -1,
+        ttl: 0,
+        jcp: JSON.stringify({ convertible: 'jxl' }),
+        imei: ctx.session.imei || '',
+    };
+
+    const res = await zaloWebPost(ctx, fileBase, '/api/message/photo_original/send', sendPayload);
+    const ok = res?.error_code === 0;
+    return {
+        ok,
+        uid: targetUid,
+        name: targetName,
+        msgId: res?.data?.msgId || '',
+        errorMessage: ok ? '' : (res?.error_message || `Gửi ảnh Zalo lỗi (${res?.error_code ?? 'unknown'})`),
+        raw: res,
+    };
+}
+
+export async function sendPhotoToGroup(accountId, { groupId, imageBuffer, fileName, mimeType, caption = '', waitIfLimited = true }) {
+    const ctx = await loadActiveZaloWebAccount(accountId);
+    if (!groupId) throw new Error('Thiếu groupId nhóm Zalo.');
+
+    await acquireSendSlot(ctx.account._id, {
+        maxPerMinute: ctx.account.rateLimitPerMinute,
+        minDelayMs: ctx.account.minDelayMs,
+        waitIfLimited,
+    });
+
+    const { width, height } = getImageDimensions(imageBuffer, mimeType);
+    const { uploadData, fileBase, clientId } = await uploadPhotoToZalo(ctx, {
+        targetId: groupId,
+        isGroup: true,
+        imageBuffer,
+        fileName,
+        mimeType,
+    });
+
+    const sendPayload = {
+        photoId: uploadData.photoId || Math.floor(Date.now() / 1000),
+        clientId: String(uploadData.clientFileId || clientId),
+        desc: String(caption || ''),
+        width,
+        height,
+        grid: String(groupId),
+        rawUrl: uploadData.normalUrl || uploadData.hdUrl || '',
+        thumbUrl: uploadData.thumbUrl || uploadData.normalUrl || '',
+        normalUrl: uploadData.normalUrl || '',
+        hdUrl: uploadData.hdUrl || uploadData.normalUrl || '',
+        oriUrl: uploadData.normalUrl || '',
+        hdSize: String(uploadData.hdSize || imageBuffer.length),
+        zsource: -1,
+        ttl: 0,
+        jcp: JSON.stringify({ convertible: 'jxl' }),
+        imei: ctx.session.imei || '',
+    };
+
+    const res = await zaloWebPost(ctx, fileBase, '/api/group/photo_original/send', sendPayload);
+    const ok = res?.error_code === 0;
+    return {
+        ok,
+        groupId: String(groupId),
+        msgId: res?.data?.msgId || '',
+        errorMessage: ok ? '' : (res?.error_message || `Gửi ảnh nhóm Zalo lỗi (${res?.error_code ?? 'unknown'})`),
+        raw: res,
+    };
+}

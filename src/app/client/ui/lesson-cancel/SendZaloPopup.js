@@ -23,6 +23,8 @@ export default function SendZaloPopup({
     const [groupSearch, setGroupSearch] = useState('');
     const [loadingGroups, setLoadingGroups] = useState(false);
     const [message, setMessage] = useState('');
+    const [imageDataUrl, setImageDataUrl] = useState('');
+    const [imageName, setImageName] = useState('');
     const [sending, setSending] = useState(false);
     const [testTargetType, setTestTargetType] = useState('group'); // 'group' | 'phone'
     const [testPhone, setTestPhone] = useState('');
@@ -43,6 +45,8 @@ export default function SendZaloPopup({
         setSelectedGroups([]);
         setGroupSearch('');
         setMessage('Kính gửi quý phụ huynh,\nBuổi học lớp {Lop} ngày {Ngay} được thông báo nghỉ. Xin cảm ơn!');
+        setImageDataUrl('');
+        setImageName('');
         setTestOpen(false);
         setTestPhone('');
     }, [target, initialSelectedIds]);
@@ -106,6 +110,26 @@ export default function SendZaloPopup({
         if (t) setMessage(t.content);
     };
 
+    const handlePickImage = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (!/^image\/(jpeg|jpg|png|webp|gif)$/i.test(file.type)) {
+            showNoti?.(false, 'Chỉ hỗ trợ ảnh JPG, PNG, WEBP hoặc GIF.');
+            return;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+            showNoti?.(false, 'Kích thước ảnh tối đa là 5 MB.');
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+            setImageDataUrl(String(reader.result || ''));
+            setImageName(file.name || 'image.jpg');
+        };
+        reader.readAsDataURL(file);
+        e.target.value = '';
+    };
+
     const handleSendTest = async () => {
         if (testTargetType === 'group' && !testGroupId) {
             showNoti(false, 'Vui lòng chọn nhóm Zalo nhận tin thử nghiệm.');
@@ -115,8 +139,8 @@ export default function SendZaloPopup({
             showNoti(false, 'Vui lòng nhập số điện thoại nhận tin thử nghiệm.');
             return;
         }
-        if (!message.trim()) {
-            showNoti(false, 'Vui lòng nhập nội dung tin nhắn.');
+        if (!message.trim() && !imageDataUrl) {
+            showNoti(false, 'Vui lòng nhập nội dung tin nhắn hoặc chọn ảnh.');
             return;
         }
         setSendingTest(true);
@@ -126,6 +150,10 @@ export default function SendZaloPopup({
             fd.append('courseId', target.courseId);
             fd.append('detailId', target.detailId);
             fd.append('message', message);
+            if (imageDataUrl) {
+                fd.append('imageDataUrl', imageDataUrl);
+                fd.append('imageName', imageName);
+            }
             fd.append('testTargetType', testTargetType);
             fd.append('testPhone', testPhone.trim());
             fd.append('testGroupId', testGroupId);
@@ -141,8 +169,8 @@ export default function SendZaloPopup({
     };
 
     const handleSend = async () => {
-        if (!message.trim()) {
-            showNoti(false, 'Vui lòng nhập nội dung tin nhắn.');
+        if (!message.trim() && !imageDataUrl) {
+            showNoti(false, 'Vui lòng nhập nội dung tin nhắn hoặc chọn ảnh.');
             return;
         }
         if (activeGroupCount === 0 && activePhoneCount === 0) {
@@ -155,6 +183,10 @@ export default function SendZaloPopup({
             fd.append('courseId', target.courseId);
             fd.append('detailId', target.detailId);
             fd.append('message', message);
+            if (imageDataUrl) {
+                fd.append('imageDataUrl', imageDataUrl);
+                fd.append('imageName', imageName);
+            }
             if (showGroups) {
                 fd.append('recipientGroups', JSON.stringify(selectedGroups));
             }
@@ -335,6 +367,35 @@ export default function SendZaloPopup({
                         />
                         <p className="text-xs text-[var(--text-secondary)] mt-1 mb-1">Chèn biến (với nhóm nên dùng {'{Lop}'}, {'{Ngay}'}, {'{GiaoVien}'}):</p>
                         <VariableChips onInsert={tok => setMessage(m => m + tok)} />
+                    </div>
+
+                    {/* Đính kèm ảnh */}
+                    <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 border border-gray-300 text-xs font-medium text-gray-700 cursor-pointer w-max">
+                                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                                    <circle cx="8.5" cy="8.5" r="1.5" />
+                                    <polyline points="21 15 16 10 5 21" />
+                                </svg>
+                                <span>Đính kèm ảnh</span>
+                                <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handlePickImage} className="hidden" />
+                            </label>
+                            <span className="text-[11px] text-gray-400">JPG, PNG, WEBP, GIF (≤ 5 MB)</span>
+                        </div>
+                        {imageDataUrl && (
+                            <div className="flex items-center gap-2.5 p-2 rounded-lg border border-gray-200 bg-gray-50">
+                                <img src={imageDataUrl} alt={imageName} className="w-12 h-12 rounded object-cover border border-gray-200 shrink-0" />
+                                <span className="text-xs text-gray-700 truncate flex-1">{imageName}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => { setImageDataUrl(''); setImageName(''); }}
+                                    className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs border border-rose-200 cursor-pointer"
+                                >
+                                    Xóa
+                                </button>
+                            </div>
+                        )}
                     </div>
 
                     <p className="text-xs text-[var(--text-secondary)]">

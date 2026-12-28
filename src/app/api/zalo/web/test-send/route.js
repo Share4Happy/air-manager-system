@@ -15,9 +15,11 @@ export async function POST(req) {
         const groupId = String(body?.groupId || '').trim();
         const groupName = String(body?.groupName || '').trim();
         const text = String(body?.text || '').trim();
+        const imageDataUrl = String(body?.imageDataUrl || '').trim();
+        const imageName = String(body?.imageName || '').trim();
 
-        if (!text) {
-            return NextResponse.json({ success: false, message: 'Vui lòng nhập nội dung tin nhắn thử nghiệm.' }, { status: 400 });
+        if (!text && !imageDataUrl) {
+            return NextResponse.json({ success: false, message: 'Vui lòng nhập nội dung tin nhắn hoặc chọn ảnh.' }, { status: 400 });
         }
         if (targetType === 'group' && !groupId) {
             return NextResponse.json({ success: false, message: 'Vui lòng chọn nhóm Zalo nhận tin.' }, { status: 400 });
@@ -30,8 +32,8 @@ export async function POST(req) {
         const account = await getActiveZaloAccount();
 
         const resp = targetType === 'group'
-            ? await sendToGroup(account._id, { groupId, text, waitIfLimited: false })
-            : await sendByPhone(account._id, { phone, text, waitIfLimited: false });
+            ? await sendToGroup(account._id, { groupId, text, imageDataUrl, imageName, waitIfLimited: false })
+            : await sendByPhone(account._id, { phone, text, imageDataUrl, imageName, waitIfLimited: false });
 
         const ok = sendResponseOk(resp);
         const errMsg = sendResponseError(resp);
@@ -39,11 +41,12 @@ export async function POST(req) {
         await Logs.create({
             status: {
                 status: ok,
-                message: ok ? 'Gửi thử tin nhắn Zalo thành công' : (errMsg || 'Gửi thử thất bại'),
+                message: ok ? (imageDataUrl ? 'Gửi thử ảnh Zalo thành công' : 'Gửi thử tin nhắn Zalo thành công') : (errMsg || 'Gửi thử thất bại'),
                 data: {
                     error_code: ok ? 0 : -1,
                     error_message: ok ? '' : errMsg,
-                    message: text,
+                    message: text || (imageDataUrl ? `[Ảnh đính kèm: ${imageName || 'image'}]` : ''),
+                    hasImage: Boolean(imageDataUrl),
                     targetType,
                     recipients: [targetType === 'group' ? groupId : phone],
                     recipientNames: [targetType === 'group' ? (groupName || `Nhóm ${groupId}`) : phone],

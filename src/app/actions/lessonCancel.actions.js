@@ -37,7 +37,7 @@ async function requireAdminSale() {
     return { ok: true, user };
 }
 
-async function runCancelSendLoop({ courseId, detailId, recipients, message, zaloId, zalo, createBy, batchId }) {
+async function runCancelSendLoop({ courseId, detailId, recipients, message, imageDataUrl = '', imageName = '', zaloId, zalo, createBy, batchId }) {
     const settings = await getReportSendSettings();
     let rec = await LessonNotify.findOne({ course: courseId, detailId });
     let sent = 0;
@@ -65,7 +65,7 @@ async function runCancelSendLoop({ courseId, detailId, recipients, message, zalo
         let errMsg = '';
         try {
             const text = renderCareTemplate(message, r.vars);
-            const resp = await sendByPhone(zalo._id, { phone: r.phone, text });
+            const resp = await sendByPhone(zalo._id, { phone: r.phone, text, imageDataUrl, imageName });
             ok = sendResponseOk(resp);
             errMsg = sendResponseError(resp);
         } catch (err) {
@@ -183,6 +183,8 @@ export async function sendCancelNotificationAction(formData) {
     const courseId = (formData.get('courseId') || '').toString();
     const detailId = (formData.get('detailId') || '').toString();
     const message = (formData.get('message') || '').toString().trim();
+    const imageDataUrl = (formData.get('imageDataUrl') || '').toString().trim();
+    const imageName = (formData.get('imageName') || '').toString().trim();
     const selectedIds = formData.getAll('studentIds').map(v => v.toString().trim()).filter(Boolean);
     const rawGroups = formData.get('recipientGroups');
     let selectedGroups = [];
@@ -197,7 +199,7 @@ export async function sendCancelNotificationAction(formData) {
         } catch {}
     }
     if (!courseId || !detailId) return { status: false, message: 'Thiếu thông tin buổi học.' };
-    if (!message) return { status: false, message: 'Vui lòng nhập nội dung tin nhắn.' };
+    if (!message && !imageDataUrl) return { status: false, message: 'Vui lòng nhập nội dung tin nhắn hoặc chọn ảnh.' };
     if (selectedIds.length === 0 && selectedGroups.length === 0) {
         return { status: false, message: 'Vui lòng chọn ít nhất 1 nhóm Zalo hoặc 1 học sinh nhận tin.' };
     }
@@ -275,7 +277,7 @@ export async function sendCancelNotificationAction(formData) {
                 let ok = false;
                 let errMsg = '';
                 try {
-                    const resp = await sendToGroup(zalo._id, { groupId: g.groupId, text: groupText });
+                    const resp = await sendToGroup(zalo._id, { groupId: g.groupId, text: groupText, imageDataUrl, imageName });
                     ok = sendResponseOk(resp);
                     errMsg = sendResponseError(resp);
                 } catch (err) {
@@ -369,7 +371,7 @@ export async function sendCancelNotificationAction(formData) {
             };
         }
 
-        runCancelSendLoop({ courseId, detailId, recipients: combined, message, zaloId, zalo, createBy: auth.user.id, batchId }).catch(err => {
+        runCancelSendLoop({ courseId, detailId, recipients: combined, message, imageDataUrl, imageName, zaloId, zalo, createBy: auth.user.id, batchId }).catch(err => {
             console.error('[sendCare] loop error:', err?.message);
         });
 
@@ -391,6 +393,8 @@ export async function sendTestCareNotificationAction(formData) {
     const courseId = (formData.get('courseId') || '').toString();
     const detailId = (formData.get('detailId') || '').toString();
     const message = (formData.get('message') || '').toString().trim();
+    const imageDataUrl = (formData.get('imageDataUrl') || '').toString().trim();
+    const imageName = (formData.get('imageName') || '').toString().trim();
     const testTargetType = (formData.get('testTargetType') || 'phone').toString();
     const testPhone = (formData.get('testPhone') || '').toString().trim();
     const testGroupId = (formData.get('testGroupId') || '').toString().trim();
@@ -399,7 +403,7 @@ export async function sendTestCareNotificationAction(formData) {
     if (testTargetType === 'group' && !testGroupId) return { status: false, message: 'Vui lòng chọn nhóm Zalo nhận tin thử nghiệm.' };
     if (testTargetType !== 'group' && !testPhone) return { status: false, message: 'Vui lòng nhập số điện thoại nhận tin thử nghiệm.' };
     if (!courseId || !detailId) return { status: false, message: 'Thiếu thông tin buổi học.' };
-    if (!message) return { status: false, message: 'Vui lòng nhập nội dung tin nhắn.' };
+    if (!message && !imageDataUrl) return { status: false, message: 'Vui lòng nhập nội dung tin nhắn hoặc chọn ảnh.' };
 
     try {
         await connectDB();
@@ -452,7 +456,7 @@ export async function sendTestCareNotificationAction(formData) {
                 NhanXetGV: '',
                 LinkEportfolio: '',
             });
-            const resp = await sendToGroup(zalo._id, { groupId: testGroupId, text, waitIfLimited: false });
+            const resp = await sendToGroup(zalo._id, { groupId: testGroupId, text, imageDataUrl, imageName, waitIfLimited: false });
             const ok = sendResponseOk(resp);
             const errMsg = sendResponseError(resp);
             try {
@@ -489,7 +493,7 @@ export async function sendTestCareNotificationAction(formData) {
         const firstStudent = recipients[0];
         const text = renderCareTemplate(message, firstStudent.vars);
 
-        const resp = await sendByPhone(zalo._id, { phone: testPhone, text, waitIfLimited: false });
+        const resp = await sendByPhone(zalo._id, { phone: testPhone, text, imageDataUrl, imageName, waitIfLimited: false });
         const ok = sendResponseOk(resp);
         const errMsg = sendResponseError(resp);
 
