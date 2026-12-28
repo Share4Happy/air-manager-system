@@ -3,12 +3,26 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Noti from '@/components/(features)/(noti)/noti';
-import Image from 'next/image';
 import { defaultAvatarUrl } from '@/function';
 import QrLoginModal from './ui/QrLoginModal';
 import GroupsPanel from './ui/GroupsPanel';
 import SendHistoryPanel from './ui/SendHistoryPanel';
 import TestSendModal from './ui/TestSendModal';
+
+function ZaloAvatar({ src, alt, size = 52, className = '' }) {
+    const [imgSrc, setImgSrc] = useState(src || defaultAvatarUrl());
+    useEffect(() => { setImgSrc(src || defaultAvatarUrl()); }, [src]);
+    return (
+        <img
+            src={imgSrc}
+            alt={alt || 'Zalo Web'}
+            width={size}
+            height={size}
+            onError={() => setImgSrc(defaultAvatarUrl())}
+            className={className}
+        />
+    );
+}
 
 export default function ZaloConfig({ zaloData = [] }) {
     const router = useRouter();
@@ -153,11 +167,10 @@ export default function ZaloConfig({ zaloData = [] }) {
                     <div className="bg-white border border-gray-200 rounded-lg p-4 flex flex-col gap-4">
                         <div className="flex items-start justify-between flex-wrap gap-3">
                             <div className="flex items-center gap-3 min-w-0">
-                                <Image
-                                    src={account?.avt || defaultAvatarUrl()}
+                                <ZaloAvatar
+                                    src={account?.avt}
                                     alt={account?.name || 'Zalo Web'}
-                                    width={52}
-                                    height={52}
+                                    size={52}
                                     className="w-13 h-13 rounded-full object-cover border border-gray-200 shrink-0"
                                 />
                                 <div className="min-w-0">

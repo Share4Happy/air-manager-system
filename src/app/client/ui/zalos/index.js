@@ -2,7 +2,8 @@
 import React, { useState, useEffect, useActionState, useMemo } from 'react';
 import { useFormStatus } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import { updateZaloRolesAction, addZaloAccountAction } from '@/app/actions/zalo.actions';
+import { updateZaloRolesAction } from '@/app/actions/zalo.actions';
+import QrLoginModal from '../zalo-config/ui/QrLoginModal';
 import FlexiblePopup from '@/components/(features)/(popup)/popup_right';
 import CenterPopup from '@/components/(features)/(popup)/popup_center';
 import Noti from '@/components/(features)/(noti)/noti';
@@ -16,21 +17,18 @@ function RoleSubmitButton({ text = 'Lưu thay đổi' }) {
     const { pending } = useFormStatus();
     return (<button type="submit" disabled={pending} className='px-3 py-2 bg-[var(--main_b)] flex items-center gap-2 w-max rounded text-white text-sm font-medium cursor-pointer border-none transition-all duration-100 mt-2 justify-center whitespace-nowrap hover:bg-[var(--main_d)] hover:-translate-y-0.5'><h5>{pending ? 'Đang lưu...' : text}</h5></button>);
 }
-function AddAccountSubmitButton({ text = 'Thêm tài khoản' }) {
-    const { pending } = useFormStatus();
-    return (<button type="submit" disabled={pending} className='px-3 py-2 bg-[var(--main_b)] flex items-center gap-2 w-max rounded text-white text-sm font-medium cursor-pointer border-none transition-all duration-100 mt-2 justify-center whitespace-nowrap hover:bg-[var(--main_d)] hover:-translate-y-0.5' style={{ transform: 'none', margin: 0, width: '100%' }}>{pending ? 'Đang xử lý...' : text}</button>);
-}
-function TokenForm({ formAction, formState }) {
-    const [token, setToken] = useState('');
-    useEffect(() => { if (formState.status === true) setToken(''); }, [formState]);
+function ZaloAvatar({ src, alt, size = 40, className = '' }) {
+    const [imgSrc, setImgSrc] = useState(src || defaultAvatarUrl());
+    useEffect(() => { setImgSrc(src || defaultAvatarUrl()); }, [src]);
     return (
-        <form action={formAction} className='flex flex-col gap-4 p-4'>
-            <div className={'flex flex-col gap-1 mb-4'}>
-                <label htmlFor="token">Zalo Access Token</label>
-                <textarea className='px-3 py-2.5 border border-gray-200 rounded bg-white text-sm outline-none text-gray-700 resize-none' id="token" name="token" placeholder="Dán Access Token của bạn vào đây" required value={token} style={{ height: 250, resize: 'none', width: 'calc(100% - 24px)' }} onChange={(e) => setToken(e.target.value)} />
-            </div>
-            <AddAccountSubmitButton />
-        </form>
+        <img
+            src={imgSrc}
+            alt={alt || 'Zalo'}
+            width={size}
+            height={size}
+            onError={() => setImgSrc(defaultAvatarUrl())}
+            className={className}
+        />
     );
 }
 function RoleManager({ zaloAccount, allUsers, formAction, onClose }) {
@@ -88,7 +86,6 @@ export default function SettingZaloRoles({ data, allUsers = [] }) {
     const [selectedZalo, setSelectedZalo] = useState(null);
     const [notification, setNotification] = useState({ open: false, status: true, mes: '' });
     const [updateState, updateAction, isUpdatePending] = useActionState(updateZaloRolesAction, { message: null, status: null });
-    const [addState, addAction, isAddPending] = useActionState(addZaloAccountAction, { message: null, status: null });
     const handleActionComplete = (state, closePopupCallback) => {
         if (state.message) {
             setNotification({ open: true, status: state.status, mes: state.message });
@@ -99,7 +96,6 @@ export default function SettingZaloRoles({ data, allUsers = [] }) {
         }
     };
     useEffect(() => { handleActionComplete(updateState, () => { if (updateState.status) { setIsManagerOpen(false); setSelectedZalo(null); } }); }, [updateState]);
-    useEffect(() => { handleActionComplete(addState, () => { if (addState.status) setIsCreateOpen(false); }); }, [addState]);
     const handleOpenManager = (zaloAccount) => {
         const populatedRoles = zaloAccount.roles?.map(roleId => allUsers.find(u => u._id === roleId)).filter(Boolean) || [];
         setSelectedZalo({ ...zaloAccount, roles: populatedRoles });
@@ -116,20 +112,25 @@ export default function SettingZaloRoles({ data, allUsers = [] }) {
                 renderItemList={() => (
                     <div className={`${'flex flex-col gap-2 p-2'} scroll`}>
                         {data.map((item) => (
-                            <div key={item._id} className={'flex items-center gap-3 p-3 rounded-md bg-[var(--bg-primary)] cursor-pointer transition-colors duration-200 hover:bg-[var(--hover)]'} onClick={() => handleOpenManager(item)}>
-                                <Image src={item.avt || defaultAvatarUrl()} alt={item.name} width={40} height={40} className={'w-10 h-10 rounded-full object-cover'} />
-                                <div className={''}>
-                                    <h5>{item.name}</h5>
-                                    <p>{item.phone}</p>
+                            <div key={item._id} className={'flex items-center justify-between gap-3 p-3 rounded-md bg-[var(--bg-primary)] cursor-pointer transition-colors duration-200 hover:bg-[var(--hover)]'} onClick={() => handleOpenManager(item)}>
+                                <div className="flex items-center gap-3 min-w-0">
+                                    <ZaloAvatar src={item.avt} alt={item.name} size={40} className={'w-10 h-10 rounded-full object-cover shrink-0 border border-gray-200'} />
+                                    <div className="min-w-0">
+                                        <h5 className="truncate font-semibold text-sm">{item.name}</h5>
+                                        <p className="text-xs text-[var(--text-secondary)]">{item.phoneMasked || item.phone || 'Chưa có SĐT'}</p>
+                                    </div>
                                 </div>
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${item.sessionStatus === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
+                                    {item.sessionStatus === 'active' ? 'Hoạt động' : (item.sessionStatus === 'expired' ? 'Hết hạn' : 'Chưa đăng nhập')}
+                                </span>
                             </div>
                         ))}
-                        <div className={'flex items-center gap-3 p-3 rounded-md bg-[var(--bg-primary)] cursor-pointer transition-colors duration-200 hover:bg-[var(--hover)]'} style={{}} onClick={() => setIsCreateOpen(true)}>
+                        <div className={'flex items-center gap-3 p-3 rounded-md bg-[var(--bg-primary)] cursor-pointer transition-colors duration-200 hover:bg-[var(--hover)]'} onClick={() => setIsCreateOpen(true)}>
                             <div className='w-10 h-10 flex items-center justify-center bg-gray-100 rounded-full' style={{ background: 'var(--bg-secondary)' }}>
                                 <Svg_Add w={'var(--font-size-base)'} h={'var(--font-size-base)'} c={'var(--text-primary)'} />
                             </div>
                             <div className={''}>
-                                <h5>Thêm tài khoản Zalo mới</h5>
+                                <h5 className="text-sm font-medium">Đăng nhập / cập nhật Zalo Web (QR)</h5>
                             </div>
                         </div>
                     </div>
@@ -138,14 +139,16 @@ export default function SettingZaloRoles({ data, allUsers = [] }) {
             <CenterPopup key={selectedZalo?._id || 'manager'} open={isManagerOpen} onClose={() => setIsManagerOpen(false)}>
                 {selectedZalo && (<RoleManager zaloAccount={selectedZalo} allUsers={allUsers} formAction={updateAction} onClose={() => setIsManagerOpen(false)} />)}
             </CenterPopup>
-            <CenterPopup open={isCreateOpen} onClose={() => setIsCreateOpen(false)} size="md">
-                <Title content="Thêm tài khoản & cập nhập Zalo" click={() => setIsCreateOpen(false)} />
-                <div className={'p-4'}>
-                    <TokenForm formAction={addAction} formState={addState} />
-                </div>
-            </CenterPopup>
+            <QrLoginModal
+                open={isCreateOpen}
+                onClose={() => setIsCreateOpen(false)}
+                showNoti={(status, mes) => setNotification({ open: true, status, mes })}
+                onSuccess={() => {
+                    router.refresh();
+                }}
+            />
             <Noti open={notification.open} onClose={handleCloseNoti} status={notification.status} mes={notification.mes} />
-            {(isUpdatePending || isAddPending) && (<div className='loadingOverlay' style={{ zIndex: 9999 }}><Loading content={<h5>Đang xử lý...</h5>} /></div>)}
+            {isUpdatePending && (<div className='loadingOverlay' style={{ zIndex: 9999 }}><Loading content={<h5>Đang xử lý...</h5>} /></div>)}
         </>
     );
 }

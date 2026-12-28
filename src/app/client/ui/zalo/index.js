@@ -8,10 +8,35 @@ import Noti from '@/components/(features)/(noti)/noti';
 import Loading from '@/components/(ui)/(loading)/loading';
 import { Svg_Logout, Svg_Setting } from '@/components/(icon)/svg';
 import { defaultAvatarUrl } from '@/function';
-import Image from 'next/image';
+
+function ZaloAvatar({ src, alt, size = 40, className = '' }) {
+    const [imgSrc, setImgSrc] = useState(src || defaultAvatarUrl());
+    useEffect(() => { setImgSrc(src || defaultAvatarUrl()); }, [src]);
+    return (
+        <img
+            src={imgSrc}
+            alt={alt || 'Zalo'}
+            width={size}
+            height={size}
+            onError={() => setImgSrc(defaultAvatarUrl())}
+            className={className}
+        />
+    );
+}
+
+function getZaloStatusMeta(item) {
+    if (item?.sessionStatus === 'active') {
+        return { label: 'Hoạt động', dot: 'bg-[var(--green)]', active: true };
+    }
+    if (item?.sessionStatus === 'expired') {
+        return { label: 'Hết hạn', dot: 'bg-[var(--red)]', active: false };
+    }
+    return { label: 'Chưa đăng nhập', dot: 'bg-gray-400', active: false };
+}
 
 function SelectableZaloItem({ item, action }) {
     const { pending } = useFormStatus();
+    const statusMeta = getZaloStatusMeta(item);
     return (
         <form action={action} className="w-full">
             <input type="hidden" name="zaloAccountId" value={item._id} />
@@ -21,23 +46,22 @@ function SelectableZaloItem({ item, action }) {
                 className="w-full flex items-center justify-between p-3 rounded bg-[var(--bg-primary)] border border-[var(--border-color)] hover:bg-[var(--hover)] transition-colors cursor-pointer text-left"
             >
                 <div className="flex items-center gap-3 min-w-0">
-                    <Image
-                        src={item.avt || defaultAvatarUrl()}
+                    <ZaloAvatar
+                        src={item.avt}
                         alt={item.name}
-                        width={40}
-                        height={40}
+                        size={40}
                         className="w-10 h-10 rounded-full object-cover shrink-0 border border-[var(--border-color)]"
                     />
                     <div className="flex flex-col min-w-0">
                         <h5 className="font-semibold text-sm truncate">{item.name}</h5>
-                        <h6 className="text-xs text-[var(--text-secondary)] font-normal">{item.phone || 'Chưa có SĐT'}</h6>
+                        <h6 className="text-xs text-[var(--text-secondary)] font-normal">{item.phoneMasked || item.phone || 'Chưa có SĐT'}</h6>
                     </div>
                 </div>
 
                 <div className="flex items-center gap-2.5 shrink-0">
                     <div className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-                        <span className="w-2 h-2 rounded-full bg-[var(--green)]"></span>
-                        <span className="hidden sm:inline">Hoạt động</span>
+                        <span className={`w-2 h-2 rounded-full ${statusMeta.dot}`}></span>
+                        <span className="hidden sm:inline">{statusMeta.label}</span>
                     </div>
                     <span className="px-3 py-1.5 rounded bg-[var(--main_b)] hover:bg-[var(--main_d)] text-white text-xs font-medium transition-colors">
                         {pending ? 'Đang chọn...' : 'Chọn'}
@@ -67,7 +91,11 @@ export default function SettingZalo({ user, zalo = [] }) {
 
     const handleCloseNoti = () => setNotification(prev => ({ ...prev, open: false }));
 
-    const currentZalo = user?.zalo;
+    const currentZaloRaw = user?.zalo;
+    const currentZalo = currentZaloRaw
+        ? (zalo.find(item => String(item._id) === String(currentZaloRaw._id || currentZaloRaw)) || currentZaloRaw)
+        : null;
+    const currentStatus = getZaloStatusMeta(currentZalo);
 
     const filteredZaloList = useMemo(() => {
         if (!Array.isArray(zalo)) return [];
@@ -89,13 +117,12 @@ export default function SettingZalo({ user, zalo = [] }) {
                 <div
                     onClick={() => setIsRightPopupOpen(true)}
                     className="h-9 flex items-center gap-2 px-2.5 rounded-lg bg-white border border-gray-300 hover:bg-[var(--hover)] cursor-pointer transition-all shadow-2xs shrink-0"
-                    title="Nhấn để đổi tài khoản Zalo"
+                    title={`Nhấn để đổi tài khoản Zalo (${currentStatus.label})`}
                 >
-                    <Image
-                        src={currentZalo.avt || defaultAvatarUrl()}
+                    <ZaloAvatar
+                        src={currentZalo.avt}
                         alt={currentZalo.name}
-                        width={24}
-                        height={24}
+                        size={24}
                         className="w-6 h-6 rounded-full object-cover shrink-0 border border-gray-200"
                     />
                     <div className="flex flex-col text-left justify-center">
@@ -103,10 +130,10 @@ export default function SettingZalo({ user, zalo = [] }) {
                             <h5 className="font-semibold text-xs leading-tight max-w-[120px] truncate">
                                 {currentZalo.name}
                             </h5>
-                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--green)] shrink-0"></span>
+                            <span className={`w-1.5 h-1.5 rounded-full ${currentStatus.dot} shrink-0`}></span>
                         </div>
                         <p className="text-[10px] text-[var(--text-secondary)] leading-none">
-                            {currentZalo.phone || 'Đang kết nối'}
+                            {currentStatus.active ? (currentZalo.phoneMasked || currentZalo.phone || 'Đang kết nối') : currentStatus.label}
                         </p>
                     </div>
                     <span className="text-xs text-[var(--text-secondary)] ml-1 pl-1.5 border-l border-gray-200 font-medium">
@@ -138,21 +165,20 @@ export default function SettingZalo({ user, zalo = [] }) {
                             {currentZalo ? (
                                 <div className="p-3 rounded bg-[var(--bg-secondary)] border border-[var(--border-color)] flex items-center justify-between gap-3">
                                     <div className="flex items-center gap-3 min-w-0">
-                                        <Image
-                                            src={currentZalo.avt || defaultAvatarUrl()}
+                                        <ZaloAvatar
+                                            src={currentZalo.avt}
                                             alt={currentZalo.name}
-                                            width={44}
-                                            height={44}
+                                            size={44}
                                             className="w-11 h-11 rounded-full object-cover shrink-0 border border-gray-200"
                                         />
                                         <div className="flex flex-col min-w-0">
                                             <div className="flex items-center gap-2">
                                                 <h5 className="font-semibold text-sm truncate">{currentZalo.name}</h5>
-                                                <span className="text-[10px] px-1.5 py-0.2 rounded bg-[var(--green)] text-white font-medium">
-                                                    Đang dùng
+                                                <span className={`text-[10px] px-1.5 py-0.2 rounded text-white font-medium ${currentStatus.active ? 'bg-[var(--green)]' : 'bg-[var(--red)]'}`}>
+                                                    {currentStatus.label}
                                                 </span>
                                             </div>
-                                            <h6 className="text-xs text-[var(--text-secondary)] font-normal">{currentZalo.phone || 'Chưa có SĐT'}</h6>
+                                            <h6 className="text-xs text-[var(--text-secondary)] font-normal">{currentZalo.phoneMasked || currentZalo.phone || 'Chưa có SĐT'}</h6>
                                         </div>
                                     </div>
 
