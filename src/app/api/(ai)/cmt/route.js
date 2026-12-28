@@ -2,7 +2,7 @@ import authenticate from '@/utils/authenticate';
 import jsonRes from '@/utils/response';
 import student from '@/models/student';
 import mongoose from 'mongoose';
-import { sendByPhone, getActiveZaloAccount, extractSendUid, sendResponseOk, sendResponseError } from '@/function/zalolite';
+import { sendByPhone, getActiveZaloAccount, extractSendUid, sendResponseOk, sendResponseError } from '@/function/zalo-sender';
 
 export async function PATCH(request) {
     try {
@@ -20,7 +20,7 @@ export async function PATCH(request) {
             return jsonRes(400, { status: false, message: "Học sinh không có số điện thoại" });
         }
         const zaloAccount = await getActiveZaloAccount();
-        let sen = await sendByPhone(zaloAccount.botId, { phone: studentone.Phone, text: cmt, mode: 'safe' });
+        let sen = await sendByPhone(zaloAccount._id, { phone: studentone.Phone, text: cmt });
         if (sendResponseOk(sen)) {
             const resolvedUid = extractSendUid(sen);
             if (resolvedUid) {

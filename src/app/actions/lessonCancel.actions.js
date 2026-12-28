@@ -10,7 +10,7 @@ import Logs from '@/models/log';
 import checkAuthToken from '@/utils/checktoken';
 import { user_data } from '@/data/actions/get';
 import { getReportSendSettings, countHourlySent, sleep, fmtDate, computeResumeAt, fmtTime } from '@/function/report';
-import { sendByPhone } from '@/function/zalolite';
+import { sendByPhone, sendResponseOk, sendResponseError } from '@/function/zalo-sender';
 import { getEportfolioUrl } from '@/utils/env';
 import { srcImage } from '@/function/index';
 
@@ -65,16 +65,9 @@ async function runCancelSendLoop({ courseId, detailId, recipients, message, zalo
         let errMsg = '';
         try {
             const text = renderCareTemplate(message, r.vars);
-            const resp = await sendByPhone(zalo.botId, { phone: r.phone, text, mode: 'safe' });
-            if (resp.async) {
-                ok = true;
-            } else if (Array.isArray(resp.data?.results)) {
-                const rr = resp.data.results[0] || {};
-                ok = rr.status === 'success';
-                errMsg = rr.error_message || rr.message || '';
-            } else {
-                ok = resp.data?.success !== false;
-            }
+            const resp = await sendByPhone(zalo._id, { phone: r.phone, text });
+            ok = sendResponseOk(resp);
+            errMsg = sendResponseError(resp);
         } catch (err) {
             ok = false;
             errMsg = err?.message || 'Lỗi gửi tin nhắn';
@@ -200,7 +193,7 @@ export async function sendCancelNotificationAction(formData) {
         const zaloId = dbUser?.zalo?._id;
         if (!zaloId) return { status: false, message: 'Chưa chọn tài khoản Zalo hoạt động.' };
         const zalo = await ZaloAccount.findById(zaloId).lean();
-        if (!zalo || !zalo.botId) return { status: false, message: 'Tài khoản Zalo chưa có botId (ZaloLite).' };
+        if (!zalo || zalo.sessionStatus !== 'active') return { status: false, message: 'Tài khoản Zalo Web chưa đăng nhập hoặc đã hết hạn. Vui lòng quét mã QR lại.' };
 
         const course = await Course.findById(courseId).select('ID Name Detail Student').lean();
         let lesson = (course?.Detail || []).find(d => String(d._id) === String(detailId));
@@ -312,7 +305,7 @@ export async function sendTestCareNotificationAction(formData) {
         const zaloId = dbUser?.zalo?._id;
         if (!zaloId) return { status: false, message: 'Chưa chọn tài khoản Zalo hoạt động.' };
         const zalo = await ZaloAccount.findById(zaloId).lean();
-        if (!zalo || !zalo.botId) return { status: false, message: 'Tài khoản Zalo chưa có botId (ZaloLite).' };
+        if (!zalo || zalo.sessionStatus !== 'active') return { status: false, message: 'Tài khoản Zalo Web chưa đăng nhập hoặc đã hết hạn. Vui lòng quét mã QR lại.' };
 
         const course = await Course.findById(courseId).select('ID Name Detail Student').lean();
         let lesson = (course?.Detail || []).find(d => String(d._id) === String(detailId));
@@ -340,19 +333,9 @@ export async function sendTestCareNotificationAction(formData) {
         const firstStudent = recipients[0];
         const text = renderCareTemplate(message, firstStudent.vars);
 
-        const resp = await sendByPhone(zalo.botId, { phone: testPhone, text, mode: 'safe' });
-        let ok = false;
-        let errMsg = '';
-        if (resp.async) {
-            ok = true;
-        } else if (Array.isArray(resp.data?.results)) {
-            const rr = resp.data.results[0] || {};
-            ok = rr.status === 'success';
-            errMsg = rr.error_message || rr.message || '';
-        } else {
-            ok = resp.data?.success !== false;
-            errMsg = resp.data?.message || '';
-        }
+        const resp = await sendByPhone(zalo._id, { phone: testPhone, text, waitIfLimited: false });
+        const ok = sendResponseOk(resp);
+        const errMsg = sendResponseError(resp);
 
         if (!ok) {
             return { status: false, message: `Gửi tin thử nghiệm thất bại: ${errMsg || 'Lỗi từ dịch vụ Zalo'}` };
@@ -378,7 +361,7 @@ export async function processPendingCareSends() {
         }).lean();
         for (const rec of recs) {
             const zalo = rec.zalo ? await ZaloAccount.findById(rec.zalo).lean() : null;
-            if (!zalo || !zalo.botId) continue;
+            if (!zalo || zalo.sessionStatus !== 'active') continue;
             const recipients = (rec.pendingQueue || []).map(t => ({ phone: t.phone, name: t.name || '', _id: t._id, ID: t.ID, vars: t.vars || {} }));
             if (recipients.length === 0) continue;
             await LessonNotify.updateOne(

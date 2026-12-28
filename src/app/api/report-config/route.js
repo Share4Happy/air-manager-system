@@ -15,7 +15,7 @@ export async function GET(req) {
         const [configs, templates, setting] = await Promise.all([
             ReportConfig.find({})
                 .populate('recipientUserIds', 'name phone email')
-                .populate('zaloAccountId', 'name avt botId')
+                .populate('zaloAccountId', 'name avt sessionStatus knownGroups')
                 .sort({ createdAt: -1 })
                 .lean(),
             ReportTemplate.find({}).sort({ createdAt: -1 }).lean(),

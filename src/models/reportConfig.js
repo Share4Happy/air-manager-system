@@ -6,7 +6,15 @@ const ReportConfigSchema = new Schema(
         recipientUserIds: {
             type: [{ type: Schema.Types.ObjectId, ref: 'user' }],
             default: [],
-            required: true,
+        },
+        recipientGroups: {
+            type: [
+                {
+                    groupId: { type: String, required: true, trim: true },
+                    name: { type: String, default: '', trim: true },
+                },
+            ],
+            default: [],
         },
         zaloAccountId: {
             type: Schema.Types.ObjectId,
@@ -26,6 +34,8 @@ const ReportConfigSchema = new Schema(
         pendingQueue: {
             type: [
                 {
+                    targetType: { type: String, enum: ['phone', 'group'], default: 'phone' },
+                    groupId: { type: String, trim: true, default: '' },
                     phone: { type: String, trim: true, default: '' },
                     name: { type: String, trim: true, default: '' },
                 },

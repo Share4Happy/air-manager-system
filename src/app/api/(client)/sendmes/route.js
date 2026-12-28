@@ -1,6 +1,6 @@
 import { google } from 'googleapis';
 import { NextResponse } from 'next/server';
-import { sendByPhone, getActiveZaloAccount, extractSendUid, sendResponseOk, sendResponseError } from '@/function/zalolite';
+import { sendByPhone, getActiveZaloAccount, extractSendUid, sendResponseOk, sendResponseError } from '@/function/zalo-sender';
 import { authorize } from '@/utils/authorize';
 
 const SHEET_ID = '1ZQsHUyVD3vmafcm6_egWup9ErXfxIg4U-TfVDgDztb8';
@@ -75,7 +75,7 @@ export async function POST(req) {
     const result = { phone, status: 'failed' };
     try {
         const zaloAccount = await getActiveZaloAccount();
-        const r = await sendByPhone(zaloAccount.botId, { phone, text: mes, mode: 'safe' });
+        const r = await sendByPhone(zaloAccount._id, { phone, text: mes });
 
         if (sendResponseOk(r)) {
             result.status = 'success';

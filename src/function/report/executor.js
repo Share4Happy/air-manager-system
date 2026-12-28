@@ -5,7 +5,7 @@ import Logs from '@/models/log';
 import ReportConfig from '@/models/reportConfig';
 import ReportSetting from '@/models/reportSetting';
 import mongoose from 'mongoose';
-import { sendByPhone } from '@/function/zalolite';
+import { sendByPhone, sendToGroup, sendResponseOk, sendResponseError } from '@/function/zalo-sender';
 import { fmtTime, sleep, computeResumeAt } from './datetime';
 import { buildReportVariables, renderReportTemplate, normalizeMessageText } from './template';
 
@@ -46,10 +46,10 @@ export async function executeReportConfig(cfg) {
         ? cfg.recipientUserIds
         : (cfg.recipientUserId ? [cfg.recipientUserId] : []);
     const [recipients, zalo] = await Promise.all([
-        User.find({ _id: { $in: ids } }).select('name phone').lean(),
+        ids.length ? User.find({ _id: { $in: ids } }).select('name phone').lean() : Promise.resolve([]),
         ZaloAccount.findById(cfg.zaloAccountId).lean(),
     ]);
-    if (!zalo || !zalo.botId) throw new Error('Tài khoản Zalo chưa có botId (ZaloLite).');
+    if (!zalo || zalo.sessionStatus !== 'active') throw new Error('Tài khoản Zalo Web chưa đăng nhập hoặc đã hết hạn.');
 
     const pendingQueue = Array.isArray(cfg.pendingQueue) ? cfg.pendingQueue : [];
     const resumeMode = pendingQueue.length > 0;
@@ -65,11 +65,23 @@ export async function executeReportConfig(cfg) {
 
     let targets;
     if (resumeMode && queueDue) {
-        targets = pendingQueue.filter(t => t && t.phone).map(t => ({ phone: t.phone, name: t.name || '' }));
+        targets = pendingQueue
+            .filter(t => t && (t.groupId || t.phone))
+            .map(t => ({
+                targetType: t.targetType === 'group' || (t.groupId && !t.phone) ? 'group' : 'phone',
+                groupId: t.groupId || '',
+                phone: t.phone || '',
+                name: t.name || '',
+            }));
     } else {
-        const withPhone = recipients.filter(r => r && r.phone);
-        if (withPhone.length === 0) throw new Error('Người nhận báo cáo không có số điện thoại.');
-        targets = withPhone.map(r => ({ phone: r.phone, name: r.name || '' }));
+        const phoneTargets = recipients
+            .filter(r => r && r.phone)
+            .map(r => ({ targetType: 'phone', groupId: '', phone: r.phone, name: r.name || '' }));
+        const groupTargets = (Array.isArray(cfg.recipientGroups) ? cfg.recipientGroups : [])
+            .filter(g => g && g.groupId)
+            .map(g => ({ targetType: 'group', groupId: String(g.groupId), phone: '', name: g.name || `Nhóm ${g.groupId}` }));
+        targets = [...groupTargets, ...phoneTargets];
+        if (targets.length === 0) throw new Error('Chưa có người nhận có số điện thoại hoặc nhóm Zalo được chọn.');
     }
     if (targets.length === 0) {
         await ReportConfigUpdate(cfg._id, { pendingQueue: [], queueResumeAt: null, pendingText: '' });
@@ -129,16 +141,11 @@ export async function executeReportConfig(cfg) {
         let ok = false;
         let errMsg = '';
         try {
-            const resp = await sendByPhone(zalo.botId, { phone: target.phone, text, mode: 'safe' });
-            if (resp.async) {
-                ok = true;
-            } else if (Array.isArray(resp.data?.results)) {
-                const r = resp.data.results[0] || {};
-                ok = r.status === 'success';
-                errMsg = r.error_message || r.message || '';
-            } else {
-                ok = resp.data?.success !== false;
-            }
+            const resp = target.targetType === 'group'
+                ? await sendToGroup(zalo._id, { groupId: target.groupId, text })
+                : await sendByPhone(zalo._id, { phone: target.phone, text });
+            ok = sendResponseOk(resp);
+            errMsg = sendResponseError(resp);
         } catch (err) {
             ok = false;
             errMsg = err?.message || 'Lỗi gửi tin nhắn';
@@ -152,7 +159,8 @@ export async function executeReportConfig(cfg) {
                     error_code: ok ? 0 : -1,
                     error_message: ok ? '' : errMsg,
                     message: text,
-                    recipients: [target.phone],
+                    targetType: target.targetType || 'phone',
+                    recipients: [target.targetType === 'group' ? target.groupId : target.phone],
                     recipientNames: [target.name || ''],
                     batchId,
                 },
@@ -167,7 +175,12 @@ export async function executeReportConfig(cfg) {
     if (blocked) {
         const resumeAt = computeResumeAt();
         await ReportConfigUpdate(cfg._id, {
-            pendingQueue: queuedTargets.map(t => ({ phone: t.phone, name: t.name })),
+            pendingQueue: queuedTargets.map(t => ({
+                targetType: t.targetType || 'phone',
+                groupId: t.groupId || '',
+                phone: t.phone || '',
+                name: t.name || '',
+            })),
             pendingText: text,
             queueResumeAt: resumeAt,
             nextRunAt: resumeAt,
@@ -200,13 +213,18 @@ export async function prepareReportSend(cfg, customMessageTemplate) {
         ? cfg.recipientUserIds
         : (cfg.recipientUserId ? [cfg.recipientUserId] : []);
     const [recipients, zalo] = await Promise.all([
-        User.find({ _id: { $in: ids } }).select('name phone').lean(),
+        ids.length ? User.find({ _id: { $in: ids } }).select('name phone').lean() : Promise.resolve([]),
         ZaloAccount.findById(cfg.zaloAccountId).lean(),
     ]);
-    if (!zalo || !zalo.botId) throw new Error('Tài khoản Zalo chưa có botId (ZaloLite).');
-    const withPhone = recipients.filter(r => r && r.phone);
-    if (withPhone.length === 0) throw new Error('Người nhận báo cáo không có số điện thoại.');
-    const targets = withPhone.map(r => ({ phone: r.phone, name: r.name || '' }));
+    if (!zalo || zalo.sessionStatus !== 'active') throw new Error('Tài khoản Zalo Web chưa đăng nhập hoặc đã hết hạn.');
+    const phoneTargets = recipients
+        .filter(r => r && r.phone)
+        .map(r => ({ targetType: 'phone', groupId: '', phone: r.phone, name: r.name || '' }));
+    const groupTargets = (Array.isArray(cfg.recipientGroups) ? cfg.recipientGroups : [])
+        .filter(g => g && g.groupId)
+        .map(g => ({ targetType: 'group', groupId: String(g.groupId), phone: '', name: g.name || `Nhóm ${g.groupId}` }));
+    const targets = [...groupTargets, ...phoneTargets];
+    if (targets.length === 0) throw new Error('Chưa có người nhận có số điện thoại hoặc nhóm Zalo được chọn.');
     const { vars, meta } = await buildReportVariables(cfg, now);
     const tpl = customMessageTemplate !== undefined && customMessageTemplate !== null
         ? customMessageTemplate
@@ -215,7 +233,6 @@ export async function prepareReportSend(cfg, customMessageTemplate) {
 
     return {
         zaloName: zalo.name || '',
-        botId: zalo.botId,
         zaloId: String(zalo._id || cfg.zaloAccountId),
         createBy: cfg.createdBy ? String(cfg.createdBy) : null,
         targets,
@@ -224,21 +241,16 @@ export async function prepareReportSend(cfg, customMessageTemplate) {
     };
 }
 
-export async function sendSingleReport({ botId, zaloId, createBy, target, text }) {
+export async function sendSingleReport({ zaloId, createBy, target, text }) {
     text = normalizeMessageText(text);
     let ok = false;
     let errMsg = '';
     try {
-        const resp = await sendByPhone(botId, { phone: target.phone, text, mode: 'safe' });
-        if (resp.async) {
-            ok = true;
-        } else if (Array.isArray(resp.data?.results)) {
-            const r = resp.data.results[0] || {};
-            ok = r.status === 'success';
-            errMsg = r.error_message || r.message || '';
-        } else {
-            ok = resp.data?.success !== false;
-        }
+        const resp = target.targetType === 'group'
+            ? await sendToGroup(zaloId, { groupId: target.groupId, text })
+            : await sendByPhone(zaloId, { phone: target.phone, text });
+        ok = sendResponseOk(resp);
+        errMsg = sendResponseError(resp);
     } catch (err) {
         ok = false;
         errMsg = err?.message || 'Lỗi gửi tin nhắn';
@@ -251,7 +263,8 @@ export async function sendSingleReport({ botId, zaloId, createBy, target, text }
                 error_code: ok ? 0 : -1,
                 error_message: ok ? '' : errMsg,
                 message: text,
-                recipients: [target.phone],
+                targetType: target.targetType || 'phone',
+                recipients: [target.targetType === 'group' ? target.groupId : target.phone],
                 recipientNames: [target.name || ''],
                 batchId: new mongoose.Types.ObjectId().toString(),
             },

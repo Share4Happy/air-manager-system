@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import PostStudent from '@/models/student';
 import connectToDB from '@/config/connectDB';
-import { sendByPhone, getActiveZaloAccount, extractSendUid, sendResponseOk, sendResponseError } from '@/function/zalolite';
+import { sendByPhone, getActiveZaloAccount, extractSendUid, sendResponseOk, sendResponseError } from '@/function/zalo-sender';
 import { authorize } from '@/utils/authorize';
 
 export async function POST(request) {
@@ -53,10 +53,9 @@ export async function POST(request) {
         }
 
         const zaloAccount = await getActiveZaloAccount();
-        const response = await sendByPhone(zaloAccount.botId, {
+        const response = await sendByPhone(zaloAccount._id, {
             phone: student.Phone,
             text: personalizedMessage,
-            mode: 'safe',
         });
 
         if (sendResponseOk(response)) {
@@ -78,7 +77,7 @@ export async function POST(request) {
             }, { status: 200 });
 
         } else {
-            throw new Error(sendResponseError(response) || 'ZaloLite Gateway xử lý thất bại.');
+            throw new Error(sendResponseError(response) || 'Zalo Web gửi tin nhắn thất bại.');
         }
 
     } catch (error) {

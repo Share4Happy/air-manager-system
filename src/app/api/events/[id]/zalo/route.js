@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import connectDB from '@/config/connectDB';
 import Event from '@/models/event';
 import checkAuthToken from '@/utils/checktoken';
-import { sendByPhone, getActiveZaloAccount, sendResponseOk, sendResponseError } from '@/function/zalolite';
+import { sendByPhone, getActiveZaloAccount, sendResponseOk, sendResponseError } from '@/function/zalo-sender';
 import mongoose from 'mongoose';
 
 export async function POST(req, { params }) {
@@ -38,10 +38,8 @@ export async function POST(req, { params }) {
         }
 
         let zaloAccount = null;
-        let botId = null;
         try {
             zaloAccount = await getActiveZaloAccount();
-            botId = zaloAccount?.botId;
         } catch (zErr) {
             console.warn('Could not get active Zalo account:', zErr.message);
         }
@@ -86,25 +84,24 @@ export async function POST(req, { params }) {
             let sendSuccess = false;
             let errMsg = '';
 
-            if (botId) {
+            if (zaloAccount?._id) {
                 try {
-                    const res = await sendByPhone(botId, {
+                    const res = await sendByPhone(zaloAccount._id, {
                         phone: recipientPhone,
                         text: finalMsg,
-                        mode: 'safe',
                     });
 
                     if (sendResponseOk(res)) {
                         sendSuccess = true;
                     } else {
-                        errMsg = sendResponseError(res) || 'ZaloLite Gateway gửi không thành công';
+                        errMsg = sendResponseError(res) || 'Zalo Web gửi không thành công';
                     }
                 } catch (err) {
                     errMsg = err.message || 'Lỗi kết nối Zalo';
                 }
             } else {
                 sendSuccess = false;
-                errMsg = 'Chưa cấu hình tài khoản ZaloLite trong Cài đặt hệ thống';
+                errMsg = 'Chưa đăng nhập tài khoản Zalo Web trong Cài đặt hệ thống';
             }
 
             const logEntry = {

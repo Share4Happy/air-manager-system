@@ -28,11 +28,61 @@ export default function ConfigPopup({
 }) {
     const [recipientSearch, setRecipientSearch] = useState('')
     const [recipientDropdownOpen, setRecipientDropdownOpen] = useState(false)
+    const [groupSearch, setGroupSearch] = useState('')
+    const [availableGroups, setAvailableGroups] = useState([])
+    const [loadingGroups, setLoadingGroups] = useState(false)
     const [previewMode, setPreviewMode] = useState(false)
     const recipientBoxRef = useRef(null)
 
     const eligibleUsers = users.filter(u => u.phone && u.status !== false)
-    const eligibleZalo = zalo.filter(z => z.botId)
+    const eligibleZalo = zalo.filter(z => z.sessionStatus === 'active' || (!z.sessionStatus && z.is_active))
+
+    useEffect(() => {
+        if (!open) return
+        const selected = eligibleZalo.find(z => String(z._id) === String(form.zaloAccountId))
+        if (selected && Array.isArray(selected.knownGroups) && selected.knownGroups.length > 0) {
+            setAvailableGroups(selected.knownGroups)
+        } else if (!form.zaloAccountId && eligibleZalo.length > 0) {
+            const first = eligibleZalo[0]
+            setForm(f => ({ ...f, zaloAccountId: f.zaloAccountId || String(first._id) }))
+            if (Array.isArray(first.knownGroups)) setAvailableGroups(first.knownGroups)
+        }
+    }, [open, form.zaloAccountId, zalo])
+
+    const handleRefreshGroups = async () => {
+        if (!form.zaloAccountId) return
+        setLoadingGroups(true)
+        try {
+            const res = await fetch(`/api/zalo/web/groups?accountId=${form.zaloAccountId}`)
+            const json = await res.json()
+            if (json.success && Array.isArray(json.data)) {
+                setAvailableGroups(json.data)
+            }
+        } catch {
+            // ignore
+        } finally {
+            setLoadingGroups(false)
+        }
+    }
+
+    const toggleGroup = (group) => {
+        setForm(f => {
+            const current = Array.isArray(f.recipientGroups) ? f.recipientGroups : []
+            const exists = current.some(g => String(g.groupId) === String(group.groupId))
+            return {
+                ...f,
+                recipientGroups: exists
+                    ? current.filter(g => String(g.groupId) !== String(group.groupId))
+                    : [...current, { groupId: String(group.groupId), name: group.name || `Nhóm ${group.groupId}` }],
+            }
+        })
+    }
+
+    const filteredGroups = availableGroups.filter(g => {
+        const q = groupSearch.trim().toLowerCase()
+        if (!q) return true
+        return (g.name || '').toLowerCase().includes(q) || String(g.groupId || '').includes(q)
+    })
 
     const filteredSaved = templates.filter(t => {
         if (!form.reportType || form.reportType === 'all') return true
@@ -142,9 +192,59 @@ export default function ConfigPopup({
                                 onChange={e => setForm(f => ({ ...f, zaloAccountId: e.target.value }))}>
                                 <option value="">Chọn tài khoản Zalo...</option>
                                 {eligibleZalo.map(z => (
-                                    <option key={z._id} value={z._id}>{z.name || 'Bot Zalo'}</option>
+                                    <option key={z._id} value={z._id}>
+                                        {z.name || 'Zalo Web'} {z.sessionStatus === 'active' ? '(Đang hoạt động)' : '(Chưa kích hoạt)'}
+                                    </option>
                                 ))}
                             </select>
+                        </div>
+                        <div className="md:col-span-2 border border-gray-200 rounded-lg p-3 bg-gray-50 flex flex-col gap-2">
+                            <input type="hidden" name="recipientGroups" value={JSON.stringify(form.recipientGroups || [])} />
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <label className="text-sm font-medium text-[var(--text-primary)]">
+                                    Nhóm Zalo nhận báo cáo ({(form.recipientGroups || []).length} đã chọn)
+                                </label>
+                                <button
+                                    type="button"
+                                    onClick={handleRefreshGroups}
+                                    disabled={loadingGroups || !form.zaloAccountId}
+                                    className="px-2.5 py-1 rounded text-xs font-medium bg-white border border-gray-300 text-gray-700 hover:bg-gray-100 cursor-pointer disabled:opacity-50"
+                                >
+                                    {loadingGroups ? 'Đang quét...' : 'Quét lại nhóm Zalo'}
+                                </button>
+                            </div>
+                            <input
+                                type="text"
+                                value={groupSearch}
+                                onChange={e => setGroupSearch(e.target.value)}
+                                placeholder="Tìm nhóm Zalo theo tên hoặc ID..."
+                                className="px-2.5 py-1.5 border border-gray-300 rounded bg-white text-xs outline-none text-gray-700 focus:border-[var(--main_d)]"
+                            />
+                            <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {filteredGroups.length === 0 ? (
+                                    <p className="text-xs text-[var(--text-secondary)] italic col-span-2 py-2">
+                                        Chưa có danh sách nhóm. Bấm "Quét lại nhóm Zalo" để tải từ tài khoản đang đăng nhập.
+                                    </p>
+                                ) : (
+                                    filteredGroups.map(g => {
+                                        const checked = (form.recipientGroups || []).some(sel => String(sel.groupId) === String(g.groupId))
+                                        return (
+                                            <label
+                                                key={g.groupId}
+                                                className={`flex items-center gap-2 px-2.5 py-1.5 rounded border text-xs cursor-pointer transition-colors ${checked ? 'bg-blue-50 border-[var(--main_d)] text-gray-900' : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'}`}
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    onChange={() => toggleGroup(g)}
+                                                />
+                                                <span className="truncate flex-1">{g.name}</span>
+                                                <span className="text-[10px] text-gray-400 shrink-0">{g.totalMember || 0} TV</span>
+                                            </label>
+                                        )
+                                    })
+                                )}
+                            </div>
                         </div>
                         <div>
                             <label className={labelCls}>Loại báo cáo</label>

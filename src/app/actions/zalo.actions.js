@@ -6,7 +6,7 @@ import ZaloAccount from '@/models/zalo';
 import checkAuthToken from '@/utils/checktoken';
 import { reloadUser, reloadZalo } from '@/data/actions/reload';
 import User from '@/models/users';
-import { fetchBot } from '@/function/zalolite';
+import { activateManualSession } from '@/function/zalo-web/qr-service';
 
 export async function addZaloAccountAction(previousState, formData) {
     const user = await checkAuthToken();
@@ -15,28 +15,17 @@ export async function addZaloAccountAction(previousState, formData) {
         return { message: 'Bạn không có quyền thực hiện chức năng này', status: false };
     }
 
-    const botId = String(formData.get('botId') || '').trim();
-    if (!botId) return { status: false, message: 'Vui lòng nhập bot_id (UUID của bot trên ZaloLite).' };
+    const loginInfo = String(formData.get('loginInfo') || formData.get('token') || '').trim();
+    if (!loginInfo) {
+        return { status: false, message: 'Vui lòng sử dụng đăng nhập QR Zalo Web hoặc dán chuỗi JSON loginInfo hợp lệ.' };
+    }
     try {
-        const bot = await fetchBot(botId);
-        if (!bot) return { status: false, message: 'Không tìm thấy bot với bot_id này trên ZaloLite Gateway.' };
-
-        const dataForMongo = {
-            botId,
-            uid: bot.zalo_global_uid || bot.uid || '',
-            name: bot.name || 'Bot chưa có tên',
-            phone: bot.phone || bot.raw_profile?.phoneNumber || '',
-            avt: bot.avatar || '',
-            is_active: bot.is_active ?? true,
-        };
-        await connectDB();
-        await ZaloAccount.findOneAndUpdate(
-            { $or: [{ botId }, { uid: dataForMongo.uid }] },
-            dataForMongo,
-            { upsert: true, new: true, setDefaultsOnInsert: true }
-        );
+        const result = await activateManualSession(loginInfo);
+        if (!result.success) {
+            return { status: false, message: result.error || 'Kích hoạt phiên Zalo Web thất bại.' };
+        }
         reloadZalo();
-        return { status: true, message: `Thêm bot "${dataForMongo.name}" thành công!` };
+        return { status: true, message: result.message || 'Đăng nhập Zalo Web thành công!' };
     } catch (error) {
         console.error('Add Zalo Account Action Error:', error);
         return { status: false, message: error.message || 'Đã xảy ra lỗi không xác định. Vui lòng thử lại.' };

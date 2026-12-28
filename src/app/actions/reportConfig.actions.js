@@ -65,10 +65,23 @@ function buildConfigPayload(formData) {
     const raw = formData.getAll('recipientUserIds')
         .map(v => v.toString().trim())
         .filter(Boolean)
+    const rawGroups = formData.get('recipientGroups')
+    let recipientGroups = []
+    if (rawGroups) {
+        try {
+            const parsed = JSON.parse(rawGroups.toString())
+            if (Array.isArray(parsed)) {
+                recipientGroups = parsed
+                    .filter(g => g && g.groupId)
+                    .map(g => ({ groupId: String(g.groupId).trim(), name: String(g.name || '').trim() }))
+            }
+        } catch {}
+    }
     const skipVal = formData.get('skipIfNoClasses')
     return {
         name: (formData.get('name') || '').toString().trim(),
         recipientUserIds: [...new Set(raw)],
+        recipientGroups,
         reportOptions: readReportOptions(formData),
         zaloAccountId: (formData.get('zaloAccountId') || '').toString(),
         reportType: (formData.get('reportType') || 'attendance').toString(),
@@ -86,8 +99,8 @@ export async function saveReportConfigAction(_prevState, formData) {
     if (!auth.ok) return { status: false, message: auth.message };
 
     const p = buildConfigPayload(formData);
-    if (!p.recipientUserIds.length || !p.zaloAccountId) {
-        return { status: false, message: 'Vui lòng chọn ít nhất một người nhận và tài khoản Zalo.' };
+    if ((!p.recipientUserIds.length && !p.recipientGroups.length) || !p.zaloAccountId) {
+        return { status: false, message: 'Vui lòng chọn ít nhất một người nhận hoặc nhóm Zalo và tài khoản Zalo.' };
     }
     if (!p.messageTemplate) {
         return { status: false, message: 'Vui lòng nhập mẫu tin nhắn.' };
@@ -99,13 +112,13 @@ export async function saveReportConfigAction(_prevState, formData) {
     try {
         await connectDB();
         const [recipients, zalo] = await Promise.all([
-            User.find({ _id: { $in: p.recipientUserIds } }).lean(),
+            p.recipientUserIds.length ? User.find({ _id: { $in: p.recipientUserIds } }).lean() : Promise.resolve([]),
             ZaloAccount.findById(p.zaloAccountId).lean(),
         ]);
         if (recipients.length !== p.recipientUserIds.length) {
             return { status: false, message: 'Một số người nhận không tồn tại trong hệ thống.' };
         }
-        if (!zalo || !zalo.botId) return { status: false, message: 'Tài khoản Zalo chưa có botId (chưa cấu hình ZaloLite).' };
+        if (!zalo || zalo.sessionStatus !== 'active') return { status: false, message: 'Tài khoản Zalo Web chưa đăng nhập hoặc đã hết hạn.' };
 
         const nextRunAt = computeNextRunAt({ frequency: p.frequency, sendTime: p.sendTime, weekday: p.weekday, monthDay: p.monthDay });
         const id = (formData.get('_id') || '').toString();
@@ -197,14 +210,16 @@ export async function sendOneReportAction(_prevState, formData) {
     try {
         await connectDB();
         const id = (formData.get('_id') || '').toString();
+        const targetType = (formData.get('targetType') || 'phone').toString();
+        const groupId = (formData.get('groupId') || '').toString().trim();
         const phone = (formData.get('phone') || '').toString().trim();
         const name = (formData.get('name') || '').toString();
         const text = normalizeMessageText((formData.get('text') || '').toString());
-        if (!id || !phone || !text) return { ok: false, message: 'Thiếu dữ liệu gửi tin.' };
+        if (!id || !text || (targetType === 'group' ? !groupId : !phone)) return { ok: false, message: 'Thiếu dữ liệu gửi tin.' };
         const cfg = await ReportConfig.findById(id).select('zaloAccountId createdBy').lean();
         if (!cfg) return { ok: false, message: 'Không tìm thấy cấu hình báo cáo.' };
         const zalo = await ZaloAccount.findById(cfg.zaloAccountId).lean();
-        if (!zalo || !zalo.botId) return { ok: false, message: 'Tài khoản Zalo chưa có botId (ZaloLite).' };
+        if (!zalo || zalo.sessionStatus !== 'active') return { ok: false, message: 'Tài khoản Zalo Web chưa đăng nhập hoặc đã hết hạn.' };
         const settings = await getReportSendSettings();
         const zaloId = zalo._id || cfg.zaloAccountId;
         const sentCount = await countHourlySent(zaloId);
@@ -212,10 +227,9 @@ export async function sendOneReportAction(_prevState, formData) {
             return { ok: false, blocked: true, message: `Đã đạt giới hạn ${settings.hourlyLimit} tin/giờ.` };
         }
         const result = await sendSingleReport({
-            botId: zalo.botId,
             zaloId,
             createBy: auth.user.id || cfg.createdBy,
-            target: { phone, name },
+            target: { targetType, groupId, phone, name },
             text,
         });
         if (result.ok) {
@@ -232,8 +246,8 @@ export async function sendReportTestAction(_prevState, formData) {
     const auth = await requireAuth();
     if (!auth.ok) return { status: false, message: auth.message };
     const p = buildConfigPayload(formData);
-    if (!p.recipientUserIds.length || !p.zaloAccountId) {
-        return { status: false, message: 'Vui lòng chọn ít nhất một người nhận và tài khoản Zalo.' };
+    if ((!p.recipientUserIds.length && !p.recipientGroups.length) || !p.zaloAccountId) {
+        return { status: false, message: 'Vui lòng chọn ít nhất một người nhận hoặc nhóm Zalo và tài khoản Zalo.' };
     }
     if (!p.messageTemplate) {
         return { status: false, message: 'Vui lòng nhập mẫu tin nhắn.' };
@@ -242,6 +256,7 @@ export async function sendReportTestAction(_prevState, formData) {
         await connectDB();
         const cfg = {
             recipientUserIds: p.recipientUserIds,
+            recipientGroups: p.recipientGroups,
             zaloAccountId: p.zaloAccountId,
             reportType: p.reportType,
             messageTemplate: p.messageTemplate,

@@ -195,6 +195,7 @@ export default function ReportConfigTab({ users = [], zalo = [], areas = [] }) {
             _id: cfg._id,
             name: cfg.name || '',
             recipientUserIds: (cfg.recipientUserIds || []).map(r => r?._id || r),
+            recipientGroups: Array.isArray(cfg.recipientGroups) ? cfg.recipientGroups.map(g => ({ groupId: g.groupId, name: g.name || '' })) : [],
             zaloAccountId: cfg.zaloAccountId?._id || cfg.zaloAccountId || '',
             reportType: cfg.reportType,
             messageTemplate: cfg.messageTemplate || '',
@@ -243,12 +244,13 @@ export default function ReportConfigTab({ users = [], zalo = [], areas = [] }) {
     }
 
     const runTestSend = async () => {
-        if (!form.recipientUserIds.length) {
-            showNoti(false, 'Vui lòng chọn ít nhất một người nhận để gửi test.')
+        if (!form.recipientUserIds.length && !(form.recipientGroups || []).length) {
+            showNoti(false, 'Vui lòng chọn ít nhất một người nhận hoặc nhóm Zalo để gửi test.')
             return
         }
         const fd = new FormData()
         form.recipientUserIds.forEach(id => fd.append('recipientUserIds', id))
+        fd.append('recipientGroups', JSON.stringify(form.recipientGroups || []))
         fd.append('zaloAccountId', form.zaloAccountId)
         fd.append('reportType', form.reportType)
         fd.append('messageTemplate', form.messageTemplate)

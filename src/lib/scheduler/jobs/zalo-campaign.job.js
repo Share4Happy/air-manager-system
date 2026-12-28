@@ -4,7 +4,7 @@ import Customer from "@/models/customer";
 import Student from "@/models/student";
 import Variant from "@/models/variant";
 import Logs from "@/models/log";
-import { sendBatch, sendFriendBatch } from '@/function/zalolite';
+import { sendByPhone, sendFriendByPhone, sendResponseOk, sendResponseError, extractSendUid } from '@/function/zalo-sender';
 
 const BATCH_MAX = 10;
 const GATEWAY_ACTIONS = ['sendMessage', 'addFriend'];
@@ -44,13 +44,14 @@ async function writeBatchLog({ task, job, message, success, errorMessage }) {
     const isStudent = task.person.type === true;
     const logTargetField = isStudent ? { student: task.person._id, customer: null } : { customer: task.person._id, student: null };
     const newLog = await Logs.create({
-        message,
         status: {
             status: success,
             message: success ? 'Gửi thành công' : (errorMessage || 'Gửi thất bại'),
             data: {
                 error_code: success ? 0 : -1,
                 error_message: success ? '' : (errorMessage || ''),
+                message: message || '',
+                targetType: 'phone',
             }
         },
         type: job.actionType,
@@ -104,51 +105,27 @@ async function updateResolvedUid(targetDoc, result, zaloAccountId, isStudent) {
 }
 
 async function sendBatchChunk({ job, zaloAccount, actionType, text, entries }) {
-    const recipients = entries.map(e => ({ phone: getTargetPhone(e.targetDoc) }));
-    const botId = zaloAccount.botId;
-
-    let resp;
-    try {
-        if (actionType === 'sendMessage') {
-            resp = await sendBatch(botId, { recipients, text, mode: 'safe' });
-        } else {
-            resp = await sendFriendBatch(botId, { recipients, message: text, aliasPrefix: 'KH_', mode: 'safe' });
-        }
-    } catch (err) {
-        const errorMessage = err?.message || 'Lỗi gọi ZaloLite Gateway';
-        for (const e of entries) {
-            const logId = await writeBatchLog({ task: e.task, job, message: text, success: false, errorMessage });
-            await markTaskDone({ job, task: e.task, logId, success: false });
-        }
-        return;
-    }
-
-    if (resp.async) {
-        const campaignId = resp.data?.campaign_id;
-        if (campaignId) {
-            await ScheduledJob.updateOne(
-                { _id: job._id, 'tasks._id': { $in: entries.map(e => e.task._id) } },
-                {
-                    $set: {
-                        'tasks.$[].campaignId': campaignId,
-                        campaignId,
-                    },
-                }
-            );
-        }
-        return;
-    }
-
-    const results = resp.data?.results || [];
     for (let i = 0; i < entries.length; i++) {
         const e = entries[i];
-        const result = results[i] || {};
-        const success = result.status === 'success';
-        const errorMessage = result.error_message || result.message || '';
+        const phone = getTargetPhone(e.targetDoc);
+        let success = false;
+        let errorMessage = '';
+        let resolvedUid = null;
+        try {
+            const resp = actionType === 'sendMessage'
+                ? await sendByPhone(zaloAccount._id, { phone, text, waitIfLimited: true })
+                : await sendFriendByPhone(zaloAccount._id, { phone, message: text, waitIfLimited: true });
+            success = sendResponseOk(resp);
+            errorMessage = sendResponseError(resp);
+            resolvedUid = extractSendUid(resp);
+        } catch (err) {
+            success = false;
+            errorMessage = err?.message || 'Lỗi gửi qua Zalo Web';
+        }
         const logId = await writeBatchLog({ task: e.task, job, message: text, success, errorMessage });
         await markTaskDone({ job, task: e.task, logId, success });
-        if (success && result.uid && result.uid !== e.task.person.uid) {
-            updateResolvedUid(e.targetDoc, result, job.zaloAccount, e.task.person.type === true);
+        if (success && resolvedUid && resolvedUid !== e.task.person.uid) {
+            updateResolvedUid(e.targetDoc, { uid: resolvedUid }, job.zaloAccount, e.task.person.type === true);
         }
         if (actionType === 'addFriend' && success) {
             await Customer.updateOne(
@@ -161,8 +138,8 @@ async function sendBatchChunk({ job, zaloAccount, actionType, text, entries }) {
 
 async function processBatchJob(job, zaloAccount, dueTasks) {
     const actionType = job.actionType;
-    if (!zaloAccount.botId) {
-        const errorMessage = `Tài khoản Zalo "${zaloAccount.name || ''}" chưa có botId (chưa cấu hình ZaloLite).`;
+    if (zaloAccount.sessionStatus !== 'active') {
+        const errorMessage = `Tài khoản Zalo Web "${zaloAccount.name || ''}" chưa đăng nhập hoặc đã hết hạn.`;
         for (const task of dueTasks) {
             const logId = await writeBatchLog({ task, job, message: job.config?.messageTemplate || '', success: false, errorMessage });
             await markTaskDone({ job, task, logId, success: false });
@@ -214,8 +191,8 @@ async function processSingleTask(taskDetail) {
 
         const actionType = job.actionType;
         const noticeMessage = actionType === 'findUid'
-            ? 'Không cần lịch tìm UID riêng: ZaloLite Gateway tự resolve phone → UID khi gửi tin nhắn.'
-            : 'Không cần lịch kiểm tra bạn bè riêng: ZaloLite Gateway tự xác định trạng thái bạn bè khi gửi tin nhắn.';
+            ? 'Không cần lịch tìm UID riêng: Zalo Web tự resolve SĐT → UID khi gửi tin nhắn.'
+            : 'Không cần lịch kiểm tra bạn bè riêng: Zalo Web tự xử lý khi gửi tin nhắn.';
 
         const newLog = await Logs.create({
             message: noticeMessage,

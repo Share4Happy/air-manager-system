@@ -359,6 +359,7 @@ export const emptyConfigForm = {
     _id: '',
     name: '',
     recipientUserIds: [],
+    recipientGroups: [],
     zaloAccountId: '',
     reportType: 'attendance',
     messageTemplate: '',

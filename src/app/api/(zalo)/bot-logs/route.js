@@ -34,7 +34,12 @@ export async function GET(req) {
         }
 
         if (search) {
-            filter['status.message'] = { $regex: search, $options: 'i' }
+            filter.$or = [
+                { 'status.message': { $regex: search, $options: 'i' } },
+                { 'status.data.message': { $regex: search, $options: 'i' } },
+                { 'status.data.recipients': { $regex: search, $options: 'i' } },
+                { 'status.data.recipientNames': { $regex: search, $options: 'i' } },
+            ]
         }
 
         const [total, logs] = await Promise.all([
@@ -56,6 +61,11 @@ export async function GET(req) {
             type: log.type,
             status: log.status,
             message: log.status?.message || '',
+            content: log.status?.data?.message || '',
+            errorMessage: log.status?.data?.error_message || '',
+            targetType: log.status?.data?.targetType || 'phone',
+            recipients: log.status?.data?.recipients || [],
+            recipientNames: log.status?.data?.recipientNames || [],
             createdAt: log.createdAt,
             zalo: log.zalo ? { _id: log.zalo._id, name: log.zalo.name, avt: log.zalo.avt, phone: log.zalo.phone } : null,
             customer: log.customer ? { _id: log.customer._id, Name: log.customer.Name, phone: log.customer.phone } : null,
