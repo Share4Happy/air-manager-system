@@ -16,10 +16,17 @@ export default function SendZaloPopup({
     onSuccess,
     showNoti,
 }) {
+    const [sendMode, setSendMode] = useState('group'); // 'group' | 'phone' | 'both'
     const [sendSelectedIds, setSendSelectedIds] = useState([]);
+    const [selectedGroups, setSelectedGroups] = useState([]);
+    const [availableGroups, setAvailableGroups] = useState([]);
+    const [groupSearch, setGroupSearch] = useState('');
+    const [loadingGroups, setLoadingGroups] = useState(false);
     const [message, setMessage] = useState('');
     const [sending, setSending] = useState(false);
+    const [testTargetType, setTestTargetType] = useState('group'); // 'group' | 'phone'
     const [testPhone, setTestPhone] = useState('');
+    const [testGroupId, setTestGroupId] = useState('');
     const [testOpen, setTestOpen] = useState(false);
     const [sendingTest, setSendingTest] = useState(false);
 
@@ -28,17 +35,71 @@ export default function SendZaloPopup({
         const withPhone = (target.students || []).filter(s => s.Phone);
         if (initialSelectedIds && initialSelectedIds.length > 0) {
             setSendSelectedIds(withPhone.filter(s => initialSelectedIds.includes(s.ID)).map(s => s.ID));
+            setSendMode('phone');
         } else {
             setSendSelectedIds(withPhone.map(s => s.ID));
+            setSendMode('group');
         }
-        setMessage('Kính gửi quý phụ huynh,\nBuổi học hôm nay được thông báo nghỉ. Xin cảm ơn!');
+        setSelectedGroups([]);
+        setGroupSearch('');
+        setMessage('Kính gửi quý phụ huynh,\nBuổi học lớp {Lop} ngày {Ngay} được thông báo nghỉ. Xin cảm ơn!');
         setTestOpen(false);
         setTestPhone('');
     }, [target, initialSelectedIds]);
 
+    useEffect(() => {
+        if (!open) return;
+        fetch('/api/zalo/web/status')
+            .then(r => r.json())
+            .then(json => {
+                const list = Array.isArray(json?.data?.knownGroups) ? json.data.knownGroups : [];
+                setAvailableGroups(list);
+                if (list.length > 0 && !testGroupId) setTestGroupId(list[0].groupId);
+            })
+            .catch(() => {});
+    }, [open]);
+
+    const handleRefreshGroups = async () => {
+        setLoadingGroups(true);
+        try {
+            const res = await fetch('/api/zalo/web/groups');
+            const json = await res.json();
+            if (json.success && Array.isArray(json.data)) {
+                setAvailableGroups(json.data);
+                if (json.data.length > 0 && !testGroupId) setTestGroupId(json.data[0].groupId);
+                showNoti?.(true, `Đã quét được ${json.data.length} nhóm Zalo.`);
+            } else {
+                showNoti?.(false, json.message || 'Không thể quét danh sách nhóm Zalo.');
+            }
+        } catch {
+            showNoti?.(false, 'Lỗi kết nối khi quét nhóm Zalo.');
+        } finally {
+            setLoadingGroups(false);
+        }
+    };
+
+    const toggleGroup = (g) => {
+        setSelectedGroups(prev => {
+            const exists = prev.some(x => String(x.groupId) === String(g.groupId));
+            return exists
+                ? prev.filter(x => String(x.groupId) !== String(g.groupId))
+                : [...prev, { groupId: String(g.groupId), name: g.name || `Nhóm ${g.groupId}` }];
+        });
+    };
+
     if (!target) return null;
 
     const withPhone = (target.students || []).filter(s => s.Phone);
+    const showGroups = sendMode === 'group' || sendMode === 'both';
+    const showPhones = sendMode === 'phone' || sendMode === 'both';
+    const activeGroupCount = showGroups ? selectedGroups.length : 0;
+    const activePhoneCount = showPhones ? sendSelectedIds.filter(id => withPhone.some(s => s.ID === id)).length : 0;
+
+    const filteredGroups = availableGroups.filter(g => {
+        const q = groupSearch.trim().toLowerCase();
+        if (!q) return true;
+        return String(g.name || '').toLowerCase().includes(q) || String(g.groupId || '').includes(q);
+    });
 
     const applyTemplate = (id) => {
         const t = templates.find(x => x._id === id);
@@ -46,7 +107,11 @@ export default function SendZaloPopup({
     };
 
     const handleSendTest = async () => {
-        if (!testPhone.trim()) {
+        if (testTargetType === 'group' && !testGroupId) {
+            showNoti(false, 'Vui lòng chọn nhóm Zalo nhận tin thử nghiệm.');
+            return;
+        }
+        if (testTargetType === 'phone' && !testPhone.trim()) {
             showNoti(false, 'Vui lòng nhập số điện thoại nhận tin thử nghiệm.');
             return;
         }
@@ -54,17 +119,17 @@ export default function SendZaloPopup({
             showNoti(false, 'Vui lòng nhập nội dung tin nhắn.');
             return;
         }
-        if (!selectedZalo) {
-            showNoti(false, 'Chưa chọn tài khoản Zalo hoạt động. Vào tab Chăm sóc để chọn tài khoản Zalo.');
-            return;
-        }
         setSendingTest(true);
         try {
+            const grp = availableGroups.find(g => String(g.groupId) === String(testGroupId));
             const fd = new FormData();
             fd.append('courseId', target.courseId);
             fd.append('detailId', target.detailId);
             fd.append('message', message);
+            fd.append('testTargetType', testTargetType);
             fd.append('testPhone', testPhone.trim());
+            fd.append('testGroupId', testGroupId);
+            fd.append('testGroupName', grp?.name || '');
             const res = await sendTestCareNotificationAction(fd);
             showNoti(res.status, res.message);
         } catch (err) {
@@ -80,8 +145,8 @@ export default function SendZaloPopup({
             showNoti(false, 'Vui lòng nhập nội dung tin nhắn.');
             return;
         }
-        if (!selectedZalo) {
-            showNoti(false, 'Chưa chọn tài khoản Zalo hoạt động. Vào tab Chăm sóc để chọn tài khoản Zalo.');
+        if (activeGroupCount === 0 && activePhoneCount === 0) {
+            showNoti(false, 'Vui lòng chọn ít nhất 1 nhóm Zalo hoặc 1 học sinh nhận tin.');
             return;
         }
         setSending(true);
@@ -90,7 +155,12 @@ export default function SendZaloPopup({
             fd.append('courseId', target.courseId);
             fd.append('detailId', target.detailId);
             fd.append('message', message);
-            sendSelectedIds.forEach(id => fd.append('studentIds', id));
+            if (showGroups) {
+                fd.append('recipientGroups', JSON.stringify(selectedGroups));
+            }
+            if (showPhones) {
+                sendSelectedIds.forEach(id => fd.append('studentIds', id));
+            }
             const res = await sendCancelNotificationAction(fd);
             showNoti(res.status, res.message);
             if (res.status) {
@@ -105,14 +175,39 @@ export default function SendZaloPopup({
         }
     };
 
+    const sendLabelParts = [];
+    if (activeGroupCount > 0) sendLabelParts.push(`${activeGroupCount} nhóm`);
+    if (activePhoneCount > 0) sendLabelParts.push(`${activePhoneCount} HS`);
+
     return (
         <FlexiblePopup
             open={open}
             onClose={onClose}
             title={`Gửi Zalo chăm sóc - ${target.courseID}`}
-            width="580px"
+            width="600px"
             renderItemList={() => (
                 <div className="flex flex-col gap-3 p-4">
+                    {/* Chọn chế độ gửi */}
+                    <div>
+                        <label className={labelCls}>Hình thức gửi</label>
+                        <div className="grid grid-cols-3 gap-1.5 bg-gray-100 p-1 rounded-lg">
+                            {[
+                                { id: 'group', label: 'Nhóm Zalo (An toàn)' },
+                                { id: 'phone', label: 'Cá nhân (PH)' },
+                                { id: 'both', label: 'Cả 2' },
+                            ].map(opt => (
+                                <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => setSendMode(opt.id)}
+                                    className={`py-1.5 px-2 rounded-md text-xs font-semibold border-none cursor-pointer transition-all ${sendMode === opt.id ? 'bg-[var(--main_d)] text-white shadow-xs' : 'bg-transparent text-gray-600 hover:text-gray-900'}`}
+                                >
+                                    {opt.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
                     <div>
                         <label className={labelCls}>Mẫu tin nhắn</label>
                         <select className={inputCls} defaultValue="" onChange={e => applyTemplate(e.target.value)}>
@@ -124,70 +219,127 @@ export default function SendZaloPopup({
                         <p className="text-xs text-[var(--text-secondary)] mt-1">Quản lý mẫu qua nút "Mẫu tin nhắn" trên thanh công cụ.</p>
                     </div>
 
-                    <div>
-                        <div className="flex items-center justify-between mb-1">
-                            <label className={labelCls} style={{ marginBottom: 0 }}>
-                                Người nhận ({sendSelectedIds.length}/{withPhone.length})
-                            </label>
-                            <div className="flex items-center gap-2 text-xs text-[var(--main_d)]">
+                    {/* Chọn Nhóm Zalo */}
+                    {showGroups && (
+                        <div className="border border-blue-200 bg-blue-50/40 rounded-lg p-3 flex flex-col gap-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <label className="text-xs font-semibold text-gray-800">
+                                    Nhóm Zalo nhận tin ({selectedGroups.length}/{availableGroups.length})
+                                </label>
                                 <button
                                     type="button"
-                                    onClick={() => setSendSelectedIds(withPhone.map(s => s.ID))}
-                                    className="cursor-pointer border-none bg-transparent hover:underline"
+                                    onClick={handleRefreshGroups}
+                                    disabled={loadingGroups}
+                                    className="px-2.5 py-1 rounded bg-white border border-gray-300 text-xs text-gray-700 hover:bg-gray-100 cursor-pointer disabled:opacity-50"
                                 >
-                                    Chọn tất cả
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setSendSelectedIds([])}
-                                    className="cursor-pointer border-none bg-transparent hover:underline"
-                                >
-                                    Bỏ chọn
+                                    {loadingGroups ? 'Đang quét...' : 'Quét lại nhóm'}
                                 </button>
                             </div>
+                            <input
+                                type="text"
+                                value={groupSearch}
+                                onChange={e => setGroupSearch(e.target.value)}
+                                placeholder="Tìm nhóm Zalo theo tên lớp hoặc ID..."
+                                className="px-2.5 py-1.5 border border-gray-300 rounded bg-white text-xs outline-none focus:border-[var(--main_d)]"
+                            />
+                            <div className="max-h-40 overflow-y-auto flex flex-col gap-1">
+                                {filteredGroups.length === 0 ? (
+                                    <p className="text-xs italic text-[var(--text-secondary)] py-2 text-center">
+                                        Chưa có nhóm Zalo. Bấm "Quét lại nhóm" để tải danh sách từ tài khoản Zalo Web.
+                                    </p>
+                                ) : (
+                                    filteredGroups.map(g => {
+                                        const checked = selectedGroups.some(x => String(x.groupId) === String(g.groupId));
+                                        return (
+                                            <label
+                                                key={g.groupId}
+                                                className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border text-xs cursor-pointer ${checked ? 'bg-blue-100/70 border-[var(--main_d)] text-gray-900' : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'}`}
+                                            >
+                                                <span className="flex items-center gap-2 min-w-0">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={checked}
+                                                        onChange={() => toggleGroup(g)}
+                                                    />
+                                                    <span className="truncate font-medium">{g.name}</span>
+                                                </span>
+                                                <span className="text-[10px] text-gray-500 shrink-0">{g.totalMember || 0} TV</span>
+                                            </label>
+                                        );
+                                    })
+                                )}
+                            </div>
                         </div>
-                        <div className="max-h-52 overflow-y-auto border border-gray-200 rounded bg-white">
-                            {withPhone.length === 0 ? (
-                                <p className="p-3 text-xs italic text-[var(--text-secondary)]">Lớp không có học sinh nào có số điện thoại.</p>
-                            ) : (
-                                withPhone.map(s => (
-                                    <label
-                                        key={s.ID}
-                                        className="flex items-center gap-2 px-2.5 py-1.5 border-b border-gray-100 last:border-b-0 cursor-pointer hover:bg-blue-50 text-sm"
+                    )}
+
+                    {/* Chọn Cá nhân phụ huynh */}
+                    {showPhones && (
+                        <div>
+                            <div className="flex items-center justify-between mb-1">
+                                <label className={labelCls} style={{ marginBottom: 0 }}>
+                                    Người nhận cá nhân ({sendSelectedIds.length}/{withPhone.length})
+                                </label>
+                                <div className="flex items-center gap-2 text-xs text-[var(--main_d)]">
+                                    <button
+                                        type="button"
+                                        onClick={() => setSendSelectedIds(withPhone.map(s => s.ID))}
+                                        className="cursor-pointer border-none bg-transparent hover:underline"
                                     >
-                                        <input
-                                            type="checkbox"
-                                            checked={sendSelectedIds.includes(s.ID)}
-                                            onChange={() =>
-                                                setSendSelectedIds(prev =>
-                                                    prev.includes(s.ID) ? prev.filter(x => x !== s.ID) : [...prev, s.ID]
-                                                )
-                                            }
-                                            className="cursor-pointer"
-                                        />
-                                        <span className="text-[var(--text-primary)]">{s.Name}</span>
-                                        <span className="text-[var(--text-secondary)] text-xs">({s.Phone})</span>
-                                    </label>
-                                ))
-                            )}
+                                        Chọn tất cả
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setSendSelectedIds([])}
+                                        className="cursor-pointer border-none bg-transparent hover:underline"
+                                    >
+                                        Bỏ chọn
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="max-h-48 overflow-y-auto border border-gray-200 rounded bg-white">
+                                {withPhone.length === 0 ? (
+                                    <p className="p-3 text-xs italic text-[var(--text-secondary)]">Lớp không có học sinh nào có số điện thoại.</p>
+                                ) : (
+                                    withPhone.map(s => (
+                                        <label
+                                            key={s.ID}
+                                            className="flex items-center gap-2 px-2.5 py-1.5 border-b border-gray-100 last:border-b-0 cursor-pointer hover:bg-blue-50 text-sm"
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={sendSelectedIds.includes(s.ID)}
+                                                onChange={() =>
+                                                    setSendSelectedIds(prev =>
+                                                        prev.includes(s.ID) ? prev.filter(x => x !== s.ID) : [...prev, s.ID]
+                                                    )
+                                                }
+                                                className="cursor-pointer"
+                                            />
+                                            <span className="text-[var(--text-primary)]">{s.Name}</span>
+                                            <span className="text-[var(--text-secondary)] text-xs">({s.Phone})</span>
+                                        </label>
+                                    ))
+                                )}
+                            </div>
                         </div>
-                    </div>
+                    )}
 
                     <div>
                         <label className={labelCls}>Nội dung tin nhắn</label>
                         <textarea
-                            rows="6"
+                            rows="5"
                             className={`${inputCls} resize-y`}
                             value={message}
                             onChange={e => setMessage(e.target.value)}
                             placeholder="Nhập nội dung tin nhắn..."
                         />
-                        <p className="text-xs text-[var(--text-secondary)] mt-1 mb-1">Chèn biến để điền dữ liệu riêng cho từng học sinh:</p>
+                        <p className="text-xs text-[var(--text-secondary)] mt-1 mb-1">Chèn biến (với nhóm nên dùng {'{Lop}'}, {'{Ngay}'}, {'{GiaoVien}'}):</p>
                         <VariableChips onInsert={tok => setMessage(m => m + tok)} />
                     </div>
 
                     <p className="text-xs text-[var(--text-secondary)]">
-                        Sẽ gửi cho {sendSelectedIds.filter(id => withPhone.some(s => s.ID === id)).length} học sinh được chọn, cách nhau 3–5 phút (giới hạn theo cài đặt gửi tin chung). Nếu đạt giới hạn tin/giờ, số còn lại sẽ vào hàng chờ và gửi tiếp vào giờ sau. Các biến như {'{HoTen}'}, {'{DiemDanh}'}, {'{HinhAnh}'} sẽ được thay bằng dữ liệu riêng của từng học sinh.
+                        {showGroups && 'Tin vào Nhóm Zalo sẽ gửi ngay (1 tin/nhóm, rủi ro thấp nhất). '}
+                        {showPhones && 'Tin cá nhân gửi giãn cách 3–5 phút/tin và tự vào hàng chờ nếu đạt giới hạn giờ.'}
                     </p>
 
                     <div className="flex flex-col gap-2 pt-3 border-t border-[var(--border-color)]">
@@ -197,43 +349,56 @@ export default function SendZaloPopup({
                                 onClick={() => setTestOpen(prev => !prev)}
                                 className="px-3 py-1.5 rounded border border-gray-300 bg-gray-50 text-gray-700 text-xs font-medium cursor-pointer hover:bg-gray-100 transition-colors"
                             >
-                                {testOpen ? '▲ Đóng gửi test' : '🧪 Gửi test (thử nghiệm)'}
+                                {testOpen ? '▲ Đóng gửi test' : 'Gửi test (thử nghiệm)'}
                             </button>
                             <button
                                 onClick={handleSend}
-                                disabled={sending || sendSelectedIds.length === 0}
+                                disabled={sending || sendLabelParts.length === 0}
                                 className="px-4 py-2 rounded bg-[var(--main_d)] text-white text-sm font-medium cursor-pointer border-none hover:bg-[var(--main_b)] disabled:opacity-50 transition-colors shadow-xs"
                             >
-                                {sending ? 'Đang gửi...' : `Gửi thông báo (${sendSelectedIds.length})`}
+                                {sending ? 'Đang gửi...' : `Gửi thông báo${sendLabelParts.length ? ` (${sendLabelParts.join(', ')})` : ''}`}
                             </button>
                         </div>
                         {testOpen && (
-                            <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-amber-50/80 border border-amber-200 mt-1">
-                                <div className="flex items-center justify-between gap-2 flex-wrap">
-                                    <span className="text-xs font-semibold text-amber-800">
-                                        Gửi tin thử nghiệm tới số điện thoại:
-                                    </span>
-                                    {withPhone[0] && (
-                                        <span className="text-[11px] text-amber-700">
-                                            (Lấy mẫu dữ liệu của: <b>{withPhone[0].Name}</b>)
-                                        </span>
-                                    )}
+                            <div className="flex flex-col gap-2 p-3 rounded-lg bg-amber-50/80 border border-amber-200 mt-1">
+                                <div className="flex items-center gap-4 text-xs font-medium text-amber-900">
+                                    <label className="flex items-center gap-1.5 cursor-pointer">
+                                        <input type="radio" name="careTestType" checked={testTargetType === 'group'} onChange={() => setTestTargetType('group')} />
+                                        Thử vào Nhóm Zalo
+                                    </label>
+                                    <label className="flex items-center gap-1.5 cursor-pointer">
+                                        <input type="radio" name="careTestType" checked={testTargetType === 'phone'} onChange={() => setTestTargetType('phone')} />
+                                        Thử tới SĐT
+                                    </label>
                                 </div>
                                 <div className="flex items-center gap-2">
-                                    <input
-                                        type="tel"
-                                        placeholder="Nhập số điện thoại nhận tin thử (VD: 0912345678)..."
-                                        className="flex-1 px-3 py-1.5 border border-amber-300 rounded bg-white text-xs text-gray-800 outline-none focus:border-amber-500"
-                                        value={testPhone}
-                                        onChange={e => setTestPhone(e.target.value)}
-                                    />
+                                    {testTargetType === 'group' ? (
+                                        <select
+                                            className="flex-1 px-2.5 py-1.5 border border-amber-300 rounded bg-white text-xs text-gray-800 outline-none"
+                                            value={testGroupId}
+                                            onChange={e => setTestGroupId(e.target.value)}
+                                        >
+                                            <option value="">-- Chọn nhóm Zalo --</option>
+                                            {availableGroups.map(g => (
+                                                <option key={g.groupId} value={g.groupId}>{g.name} ({g.totalMember || 0} TV)</option>
+                                            ))}
+                                        </select>
+                                    ) : (
+                                        <input
+                                            type="tel"
+                                            placeholder="Nhập số điện thoại nhận tin thử (VD: 0912345678)..."
+                                            className="flex-1 px-3 py-1.5 border border-amber-300 rounded bg-white text-xs text-gray-800 outline-none focus:border-amber-500"
+                                            value={testPhone}
+                                            onChange={e => setTestPhone(e.target.value)}
+                                        />
+                                    )}
                                     <button
                                         type="button"
                                         onClick={handleSendTest}
-                                        disabled={sendingTest || !testPhone.trim()}
+                                        disabled={sendingTest || (testTargetType === 'group' ? !testGroupId : !testPhone.trim())}
                                         className="px-3.5 py-1.5 rounded bg-amber-600 text-white text-xs font-medium cursor-pointer border-none hover:bg-amber-700 disabled:opacity-50 whitespace-nowrap"
                                     >
-                                        {sendingTest ? 'Đang gửi test...' : 'Gửi test ngay'}
+                                        {sendingTest ? 'Đang gửi...' : 'Gửi test ngay'}
                                     </button>
                                 </div>
                             </div>
