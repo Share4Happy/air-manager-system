@@ -126,6 +126,8 @@ function ActionForm({ onSubmitAction, selectedCustomers, onClose, currentType, l
     const [actionsPerHour, setActionsPerHour] = useState(30);
     const [estimatedTime, setEstimatedTime] = useState('');
     const [messageContent, setMessageContent] = useState('');
+    const [imageDataUrl, setImageDataUrl] = useState('');
+    const [imageName, setImageName] = useState('');
     const [selectedLabelTitle, setSelectedLabelTitle] = useState('Chọn chiến dịch có sẵn');
     const [selectedUserId, setSelectedUserId] = useState(''); // THAY ĐỔI: State cho userId được chọn
     const [selectedUserName, setSelectedUserName] = useState('Chọn người phụ trách'); // THAY ĐỔI: State cho tên user được chọn
@@ -182,6 +184,26 @@ function ActionForm({ onSubmitAction, selectedCustomers, onClose, currentType, l
         setIsUserMenuOpen(false);
     };
 
+    const handlePickImage = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (!/^image\/(jpeg|jpg|png|webp|gif)$/i.test(file.type)) {
+            alert('Chỉ hỗ trợ ảnh JPG, PNG, WEBP hoặc GIF.');
+            return;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+            alert('Kích thước ảnh tối đa là 5 MB.');
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+            setImageDataUrl(String(reader.result || ''));
+            setImageName(file.name || 'image.jpg');
+        };
+        reader.readAsDataURL(file);
+        e.target.value = '';
+    };
+
     const handleSubmit = (event) => {
         event.preventDefault();
         // THAY ĐỔI: Validation cho hành động gán
@@ -189,7 +211,15 @@ function ActionForm({ onSubmitAction, selectedCustomers, onClose, currentType, l
             alert('Vui lòng chọn một người để gán.');
             return;
         }
+        if (actionType === 'sendMessage' && !messageContent.trim() && !imageDataUrl) {
+            alert('Vui lòng nhập nội dung tin nhắn hoặc đính kèm ảnh.');
+            return;
+        }
         const formData = new FormData(event.target);
+        if (actionType === 'sendMessage' && imageDataUrl) {
+            formData.set('imageDataUrl', imageDataUrl);
+            formData.set('imageName', imageName);
+        }
         onSubmitAction(formData);
     };
 
@@ -233,13 +263,42 @@ function ActionForm({ onSubmitAction, selectedCustomers, onClose, currentType, l
                     {['sendMessage', 'addFriend'].includes(actionType) && (
                         <>
                             <div className={'flex flex-col gap-1.5'}><label>Chọn chiến dịch (Tùy chọn)</label><Menu isOpen={isLabelMenuOpen} onOpenChange={setIsLabelMenuOpen} customButton={<div className='input text-sm font-normal text-[var(--text-primary)]'>{selectedLabelTitle}</div>} menuItems={<div className={`${'p-2 mt-1 rounded-md bg-[var(--bg-primary)] border border-[var(--border-color)] flex flex-col max-h-[200px]'} scroll`}>{labels.map(l => <p key={l._id} className='text-sm font-normal text-[var(--text-primary)]' onClick={() => handleSelectLabel(l)}>{l.title}</p>)}</div>} menuPosition="bottom" /></div>
-                            <div className={'flex flex-col gap-1.5'}><label>Nội dung tin nhắn</label><MessageEditor value={messageContent} onChange={setMessageContent} variants={variants} /></div>
+                            <div className={'flex flex-col gap-1.5'}><label>Nội dung tin nhắn {imageDataUrl && <span className='text-xs text-gray-400 font-normal'>(chú thích ảnh, tùy chọn)</span>}</label><MessageEditor value={messageContent} onChange={setMessageContent} variants={variants} /></div>
+                            {actionType === 'sendMessage' && (
+                                <div className='flex flex-col gap-1.5'>
+                                    <div className='flex items-center justify-between gap-2'>
+                                        <label className='inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 border border-gray-300 text-xs font-medium text-gray-700 cursor-pointer w-max'>
+                                            <svg viewBox='0 0 24 24' className='w-3.5 h-3.5' fill='none' stroke='currentColor' strokeWidth='2'>
+                                                <rect x='3' y='3' width='18' height='18' rx='2' ry='2' />
+                                                <circle cx='8.5' cy='8.5' r='1.5' />
+                                                <polyline points='21 15 16 10 5 21' />
+                                            </svg>
+                                            <span>Đính kèm ảnh</span>
+                                            <input type='file' accept='image/jpeg,image/png,image/webp,image/gif' onChange={handlePickImage} className='hidden' />
+                                        </label>
+                                        <span className='text-[11px] text-gray-400'>JPG, PNG, WEBP, GIF (≤ 5 MB)</span>
+                                    </div>
+                                    {imageDataUrl && (
+                                        <div className='flex items-center gap-2.5 p-2 rounded-lg border border-gray-200 bg-gray-50'>
+                                            <img src={imageDataUrl} alt={imageName} className='w-12 h-12 rounded object-cover border border-gray-200 shrink-0' />
+                                            <span className='text-xs text-gray-700 truncate flex-1'>{imageName}</span>
+                                            <button
+                                                type='button'
+                                                onClick={() => { setImageDataUrl(''); setImageName(''); }}
+                                                className='px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs border border-rose-200 cursor-pointer'
+                                            >
+                                                Xóa
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </>
                     )}
-                    <div className={'flex flex-col gap-1.5'}><label>Số lượng gửi / giờ</label>
+                    <div className={'flex flex-col gap-1.5'}><label>Số lượng gửi / giờ (tối đa 30)</label>
                         <div className={'p-3 bg-[var(--bg-secondary)] rounded-md border border-[var(--border-color)] flex justify-between items-center gap-3'}>
-                            <div className={''}><h5 className='font-medium'>Ước tính</h5><h6>Sẽ thực hiện cho <b>{totalCustomers}</b> người, hoàn thành trong <b>{estimatedTime}</b>.</h6></div>
-                            <div className={'flex items-center'}><button type="button" onClick={() => setActionsPerHour(p => Math.max(1, p - 5))}><h5>-</h5></button><input type="number" className='px-3 py-2.5 border border-gray-200 rounded bg-white text-sm outline-none text-gray-700 resize-none' name="actionsPerHour" value={actionsPerHour} onChange={(e) => setActionsPerHour(Number(e.target.value))} /><button type="button" onClick={() => setActionsPerHour(p => p + 5)}><h5>+</h5></button></div>
+                            <div className={''}><h5 className='font-medium'>Ước tính</h5><h6>Sẽ thực hiện cho <b>{totalCustomers}</b> người, hoàn thành trong <b>{estimatedTime}</b>.</h6><p className='text-[11px] text-gray-500 mt-0.5'>Đồng nhất giới hạn an toàn: tối đa 30 tin/giờ, Zalo Web 10 tin/phút (nghỉ ≥ 2s).</p></div>
+                            <div className={'flex items-center gap-1'}><button type="button" className='w-7 h-7 rounded border border-gray-300 bg-white cursor-pointer' onClick={() => setActionsPerHour(p => Math.max(1, p - 5))}><h5>-</h5></button><input type="number" min={1} max={30} className='w-16 text-center px-2 py-1.5 border border-gray-200 rounded bg-white text-sm outline-none text-gray-700' name="actionsPerHour" value={actionsPerHour} onChange={(e) => setActionsPerHour(Math.min(30, Math.max(1, Number(e.target.value) || 1)))} /><button type="button" className='w-7 h-7 rounded border border-gray-300 bg-white cursor-pointer' onClick={() => setActionsPerHour(p => Math.min(30, p + 5))}><h5>+</h5></button></div>
                         </div>
                     </div>
                 </>

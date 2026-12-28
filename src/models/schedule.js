@@ -34,12 +34,16 @@ const ScheduledJobSchema = new Schema(
 
         config: {
             messageTemplate: String,
+            imageDataUrl: { type: String, default: '' },
+            imageName: { type: String, default: '' },
             actionsPerHour: {
                 type: Number,
                 required: true,
                 min: 1,
+                max: 30,
             },
         },
+        estimatedCompletionTime: { type: Date, default: null },
 
         tasks: [TaskSchema],
 

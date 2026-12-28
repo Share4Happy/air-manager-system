@@ -120,18 +120,23 @@ export async function createScheduleAction(prevState, formData) {
 
         await connectToDatabase();
 
-        const { jobName, actionType, actionsPerHour, messageTemplate, selectedCustomersJSON } = Object.fromEntries(formData);
+        const { jobName, actionType, actionsPerHour, messageTemplate, imageDataUrl = '', imageName = '', selectedCustomersJSON } = Object.fromEntries(formData);
         const tasksToSchedule = JSON.parse(selectedCustomersJSON);
 
         if (!tasksToSchedule || tasksToSchedule.length === 0) throw new Error("Không có khách hàng nào được chọn.");
 
         let dbUser = await user_data({ _id: user.id });
         dbUser = dbUser[0] || {};
-        if (!dbUser?.zalo?._id) throw new Error("Chưa chọn tài khoản Zalo hoạt động.");
-
-        const zaloAccountId = dbUser.zalo._id;
-        const account = await ZaloAccount.findById(zaloAccountId);
-        if (!account) throw new Error("Không tìm thấy tài khoản Zalo.");
+        let zaloAccountId = dbUser?.zalo?._id;
+        let account = zaloAccountId ? await ZaloAccount.findById(zaloAccountId) : null;
+        if (!account || account.sessionStatus !== 'active') {
+            account = await ZaloAccount.findOne({ authType: 'zalo_web', is_active: true, sessionStatus: 'active' })
+                .sort({ sessionActivatedAt: -1, createdAt: 1 });
+            zaloAccountId = account?._id;
+        }
+        if (!account || account.sessionStatus !== 'active') {
+            throw new Error("Chưa có tài khoản Zalo Web hoạt động. Vui lòng quét mã QR trong Cấu hình Zalo.");
+        }
 
         let validTasks = tasksToSchedule;
         let removedCount = 0;
@@ -196,7 +201,9 @@ export async function createScheduleAction(prevState, formData) {
             tasks: scheduledTasks,
             config: {
                 actionsPerHour: finalActionsPerHour,
-                messageTemplate: ['sendMessage', 'addFriend'].includes(actionType) ? messageTemplate : null
+                messageTemplate: ['sendMessage', 'addFriend'].includes(actionType) ? messageTemplate : null,
+                imageDataUrl: actionType === 'sendMessage' ? String(imageDataUrl || '') : '',
+                imageName: actionType === 'sendMessage' ? String(imageName || '') : '',
             },
             statistics: {
                 total: validTasks.length,

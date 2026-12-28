@@ -40,7 +40,7 @@ function chunk(arr, size) {
     return out;
 }
 
-async function writeBatchLog({ task, job, message, success, errorMessage }) {
+async function writeBatchLog({ task, job, message, hasImage = false, success, errorMessage }) {
     const isStudent = task.person.type === true;
     const logTargetField = isStudent ? { student: task.person._id, customer: null } : { customer: task.person._id, student: null };
     const newLog = await Logs.create({
@@ -51,7 +51,10 @@ async function writeBatchLog({ task, job, message, success, errorMessage }) {
                 error_code: success ? 0 : -1,
                 error_message: success ? '' : (errorMessage || ''),
                 message: message || '',
+                hasImage: Boolean(hasImage),
                 targetType: 'phone',
+                recipients: [task.person?.phone || ''].filter(Boolean),
+                recipientNames: [task.person?.name || ''].filter(Boolean),
             }
         },
         type: job.actionType,
@@ -105,6 +108,8 @@ async function updateResolvedUid(targetDoc, result, zaloAccountId, isStudent) {
 }
 
 async function sendBatchChunk({ job, zaloAccount, actionType, text, entries }) {
+    const imageDataUrl = job.config?.imageDataUrl || '';
+    const imageName = job.config?.imageName || '';
     for (let i = 0; i < entries.length; i++) {
         const e = entries[i];
         const phone = getTargetPhone(e.targetDoc);
@@ -113,7 +118,7 @@ async function sendBatchChunk({ job, zaloAccount, actionType, text, entries }) {
         let resolvedUid = null;
         try {
             const resp = actionType === 'sendMessage'
-                ? await sendByPhone(zaloAccount._id, { phone, text, waitIfLimited: true })
+                ? await sendByPhone(zaloAccount._id, { phone, text, imageDataUrl, imageName, waitIfLimited: true })
                 : await sendFriendByPhone(zaloAccount._id, { phone, message: text, waitIfLimited: true });
             success = sendResponseOk(resp);
             errorMessage = sendResponseError(resp);
@@ -122,7 +127,8 @@ async function sendBatchChunk({ job, zaloAccount, actionType, text, entries }) {
             success = false;
             errorMessage = err?.message || 'Lỗi gửi qua Zalo Web';
         }
-        const logId = await writeBatchLog({ task: e.task, job, message: text, success, errorMessage });
+        const displayMsg = text || (imageDataUrl ? `[Ảnh đính kèm: ${imageName || 'image'}]` : '');
+        const logId = await writeBatchLog({ task: e.task, job, message: displayMsg, hasImage: Boolean(imageDataUrl), success, errorMessage });
         await markTaskDone({ job, task: e.task, logId, success });
         if (success && resolvedUid && resolvedUid !== e.task.person.uid) {
             updateResolvedUid(e.targetDoc, { uid: resolvedUid }, job.zaloAccount, e.task.person.type === true);
