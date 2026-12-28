@@ -128,6 +128,16 @@ export default function ZaloConfig({ zaloData = [] }) {
     };
 
     const isActive = account?.sessionStatus === 'active';
+    const daysElapsed = Number(estimate?.daysElapsed || 0);
+    const sessionProgressPct = Math.min(100, Math.round((daysElapsed / 30) * 100));
+    const progressColor = daysElapsed >= 25 ? 'bg-rose-500' : (daysElapsed >= 14 ? 'bg-amber-500' : 'bg-emerald-500');
+
+    const handleCopyUid = () => {
+        if (!account?.uid) return;
+        navigator.clipboard?.writeText(account.uid).then(() => {
+            showNoti(true, 'Đã sao chép UID Zalo.');
+        }).catch(() => {});
+    };
 
     return (
         <div className="flex flex-col gap-3 flex-1">
@@ -137,21 +147,21 @@ export default function ZaloConfig({ zaloData = [] }) {
                     <button
                         type="button"
                         onClick={() => setSubTab('account')}
-                        className={`px-3.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer border-none whitespace-nowrap ${subTab === 'account' ? 'bg-[var(--main_d)] text-white' : 'text-[var(--text-secondary)] hover:bg-[var(--hover)] bg-transparent'}`}
+                        className={`px-3.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer border-none whitespace-nowrap transition-all ${subTab === 'account' ? 'bg-[var(--main_d)] text-white shadow-xs' : 'text-[var(--text-secondary)] hover:bg-[var(--hover)] bg-transparent'}`}
                     >
                         Tài khoản &amp; Đăng nhập QR
                     </button>
                     <button
                         type="button"
                         onClick={() => setSubTab('groups')}
-                        className={`px-3.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer border-none whitespace-nowrap ${subTab === 'groups' ? 'bg-[var(--main_d)] text-white' : 'text-[var(--text-secondary)] hover:bg-[var(--hover)] bg-transparent'}`}
+                        className={`px-3.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer border-none whitespace-nowrap transition-all ${subTab === 'groups' ? 'bg-[var(--main_d)] text-white shadow-xs' : 'text-[var(--text-secondary)] hover:bg-[var(--hover)] bg-transparent'}`}
                     >
                         Nhóm Zalo ({groups.length})
                     </button>
                     <button
                         type="button"
                         onClick={() => setSubTab('history')}
-                        className={`px-3.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer border-none whitespace-nowrap ${subTab === 'history' ? 'bg-[var(--main_d)] text-white' : 'text-[var(--text-secondary)] hover:bg-[var(--hover)] bg-transparent'}`}
+                        className={`px-3.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer border-none whitespace-nowrap transition-all ${subTab === 'history' ? 'bg-[var(--main_d)] text-white shadow-xs' : 'text-[var(--text-secondary)] hover:bg-[var(--hover)] bg-transparent'}`}
                     >
                         Lịch sử gửi tin
                     </button>
@@ -159,82 +169,208 @@ export default function ZaloConfig({ zaloData = [] }) {
             </div>
 
             {subTab === 'account' && (
-                <div className="bg-[var(--bg-primary)] rounded-md border border-[var(--border-color)] p-4 flex flex-col gap-4">
-                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                        <strong>Lưu ý:</strong> Hệ thống sử dụng trực tiếp phiên <strong>Zalo Web</strong> (lưu mã hóa AES-256-GCM trong MongoDB). Khuyến nghị đăng nhập bằng <strong>tài khoản Zalo phụ</strong> để đảm bảo an toàn; tốc độ gửi được giới hạn tự động <strong>10 tin/phút</strong> (nghỉ tối thiểu 2 giây giữa 2 tin).
+                <div className="flex flex-col gap-3">
+                    {/* Compact safety notice */}
+                    <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-amber-50/90 border border-amber-200/80 text-xs text-amber-900">
+                        <svg viewBox="0 0 24 24" className="w-4 h-4 text-amber-600 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+                        </svg>
+                        <span>
+                            Khuyến nghị dùng <strong>tài khoản Zalo phụ</strong> để gửi thông báo. Hệ thống tự giới hạn tốc độ gửi <strong>{account?.rateLimitPerMinute || 10} tin/phút</strong> (nghỉ tối thiểu {Math.max(1, Math.round((account?.minDelayMs || 2000) / 1000))} giây/tin).
+                        </span>
                     </div>
 
-                    <div className="bg-white border border-gray-200 rounded-lg p-4 flex flex-col gap-4">
-                        <div className="flex items-start justify-between flex-wrap gap-3">
-                            <div className="flex items-center gap-3 min-w-0">
-                                <ZaloAvatar
-                                    src={account?.avt}
-                                    alt={account?.name || 'Zalo Web'}
-                                    size={52}
-                                    className="w-13 h-13 rounded-full object-cover border border-gray-200 shrink-0"
-                                />
-                                <div className="min-w-0">
+                    {/* Main 2-column dashboard */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+                        {/* Left: Account Profile + KPIs + Session Health */}
+                        <div className="lg:col-span-8 bg-white border border-[var(--border-color)] rounded-xl p-5 flex flex-col justify-between gap-5 shadow-2xs">
+                            {/* Profile header */}
+                            <div className="flex items-center gap-4 min-w-0">
+                                <div className="relative shrink-0">
+                                    <ZaloAvatar
+                                        src={account?.avt}
+                                        alt={account?.name || 'Zalo Web'}
+                                        size={60}
+                                        className="w-15 h-15 rounded-full object-cover border-2 border-gray-100 shadow-xs bg-gray-50"
+                                    />
+                                    <span
+                                        className={`absolute bottom-0.5 right-0.5 w-3.5 h-3.5 rounded-full border-2 border-white ${isActive ? 'bg-emerald-500' : (account?.sessionStatus === 'expired' ? 'bg-rose-500' : 'bg-gray-400')}`}
+                                        title={isActive ? 'Đang hoạt động' : 'Ngưng hoạt động'}
+                                    />
+                                </div>
+
+                                <div className="min-w-0 flex-1">
                                     <div className="flex items-center gap-2 flex-wrap">
-                                        <h5 className="text-sm font-semibold text-gray-900">
+                                        <h5 className="text-base font-bold text-gray-900 truncate">
                                             {account?.name || 'Chưa kết nối tài khoản Zalo Web'}
                                         </h5>
-                                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${isActive ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
-                                            {isActive ? '● Đang hoạt động' : (account?.sessionStatus === 'expired' ? '● Phiên hết hạn' : '● Chưa đăng nhập')}
+                                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (account?.sessionStatus === 'expired' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-gray-100 text-gray-600 border-gray-200')}`}>
+                                            <span className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-emerald-500' : (account?.sessionStatus === 'expired' ? 'bg-rose-500' : 'bg-gray-400')}`} />
+                                            {isActive ? 'Đang hoạt động' : (account?.sessionStatus === 'expired' ? 'Phiên hết hạn' : 'Chưa đăng nhập')}
                                         </span>
                                     </div>
-                                    <p className="text-xs text-gray-500 font-mono mt-0.5">
-                                        {account?.uid ? `UID: ${account.uid}` : 'Chưa có UID'}
-                                        {account?.phoneMasked ? ` • SĐT: ${account.phoneMasked}` : ''}
+
+                                    <div className="flex items-center gap-3 flex-wrap mt-1.5 text-xs text-gray-500">
+                                        {account?.uid ? (
+                                            <button
+                                                type="button"
+                                                onClick={handleCopyUid}
+                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 font-mono text-[11px] border-none cursor-pointer transition-colors"
+                                                title="Nhấn để sao chép UID"
+                                            >
+                                                <span>UID: {account.uid}</span>
+                                                <svg viewBox="0 0 24 24" className="w-3 h-3 text-gray-500" fill="none" stroke="currentColor" strokeWidth="2">
+                                                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                                                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                                                </svg>
+                                            </button>
+                                        ) : (
+                                            <span className="text-gray-400 italic">Chưa có UID</span>
+                                        )}
+                                        {account?.phoneMasked && (
+                                            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-gray-600">
+                                                SĐT: <strong className="text-gray-800">{account.phoneMasked}</strong>
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* KPI strip */}
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setSubTab('groups')}
+                                    className="text-left p-3 rounded-lg bg-slate-50 hover:bg-blue-50/70 border border-slate-200/80 hover:border-blue-200 transition-colors cursor-pointer"
+                                >
+                                    <p className="text-[11px] font-medium text-gray-500">Nhóm Zalo đã quét</p>
+                                    <p className="text-lg font-bold text-gray-900 mt-0.5 leading-tight">{groups.length}</p>
+                                    <p className="text-[11px] text-[var(--main_d)] font-medium mt-0.5">Xem danh sách →</p>
+                                </button>
+
+                                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80">
+                                    <p className="text-[11px] font-medium text-gray-500">Mốc kích hoạt</p>
+                                    <p className="text-sm font-bold text-gray-900 mt-1 leading-tight truncate">
+                                        {estimate?.activatedText ? estimate.activatedText.split(' (')[0] : 'Chưa ghi nhận'}
+                                    </p>
+                                    <p className="text-[11px] text-gray-500 mt-0.5">
+                                        {isActive ? (daysElapsed === 0 ? 'Kích hoạt hôm nay' : `Đã chạy ${daysElapsed} ngày`) : 'Chưa có phiên'}
+                                    </p>
+                                </div>
+
+                                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80">
+                                    <p className="text-[11px] font-medium text-gray-500">Tốc độ gửi an toàn</p>
+                                    <p className="text-lg font-bold text-gray-900 mt-0.5 leading-tight">
+                                        {account?.rateLimitPerMinute || 10} <span className="text-xs font-medium text-gray-500">tin/phút</span>
+                                    </p>
+                                    <p className="text-[11px] text-gray-500 mt-0.5">
+                                        Nghỉ ≥ {Math.max(1, Math.round((account?.minDelayMs || 2000) / 1000))} giây giữa 2 tin
                                     </p>
                                 </div>
                             </div>
 
-                            <div className="flex items-center gap-2 flex-wrap">
+                            {/* Session health bar */}
+                            <div className="rounded-lg border border-gray-200 bg-gray-50/70 p-3.5 flex flex-col gap-2">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <span className="text-xs font-semibold text-gray-700">Ước tính độ ổn định phiên</span>
+                                    <span className="text-[11px] font-medium text-gray-500">
+                                        {isActive ? `${daysElapsed} / 30 ngày` : 'Chưa kích hoạt'}
+                                    </span>
+                                </div>
+
+                                <div className="w-full h-2 rounded-full bg-gray-200 overflow-hidden">
+                                    <div
+                                        className={`h-full rounded-full transition-all duration-300 ${isActive ? progressColor : 'bg-gray-300'}`}
+                                        style={{ width: `${isActive ? Math.max(4, sessionProgressPct) : 0}%` }}
+                                    />
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-gray-600 pt-0.5">
+                                    <span>
+                                        Duy trì ổn định: <strong className="text-gray-800">{estimate?.estimatedRangeText || '14 – 30 ngày'}</strong>
+                                    </span>
+                                    {estimate?.cookieExpiryText && (
+                                        <span className="px-2 py-0.5 rounded bg-white border border-gray-200 text-gray-700">
+                                            Cookie tối đa: <strong>{estimate.cookieExpiryText.split(' (')[0]}</strong>
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Right: Quick Actions */}
+                        <div className="lg:col-span-4 bg-white border border-[var(--border-color)] rounded-xl p-5 flex flex-col justify-between gap-3 shadow-2xs">
+                            <div className="flex flex-col gap-2.5">
+                                <div className="pb-2 border-b border-gray-100">
+                                    <h6 className="text-sm font-semibold text-gray-900">Thao tác nhanh</h6>
+                                    <p className="text-[11px] text-gray-500 mt-0.5">Quản lý phiên đăng nhập và kiểm tra gửi tin.</p>
+                                </div>
+
                                 <button
                                     type="button"
                                     onClick={() => setShowQrModal(true)}
-                                    className="px-3.5 py-2 rounded-lg bg-[var(--main_d)] hover:bg-[var(--main_b)] text-white text-xs font-semibold border-none cursor-pointer"
+                                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-[var(--main_d)] hover:bg-[var(--main_b)] text-white text-xs font-semibold border-none cursor-pointer transition-colors shadow-xs"
                                 >
-                                    {isActive ? 'Đăng nhập lại QR' : 'Đăng nhập QR Zalo'}
+                                    <span className="flex items-center gap-2">
+                                        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <rect x="3" y="3" width="7" height="7" rx="1" />
+                                            <rect x="14" y="3" width="7" height="7" rx="1" />
+                                            <rect x="3" y="14" width="7" height="7" rx="1" />
+                                            <path d="M14 14h3v3h-3zm4 4h3v3h-3zm0-4h3v1m-4 3v3" />
+                                        </svg>
+                                        {isActive ? 'Đăng nhập lại QR' : 'Đăng nhập QR Zalo'}
+                                    </span>
+                                    <span className="opacity-80">→</span>
                                 </button>
+
                                 <button
                                     type="button"
                                     onClick={handleCheckSession}
                                     disabled={checking || !account}
-                                    className="px-3.5 py-2 rounded-lg bg-white hover:bg-gray-100 border border-gray-300 text-gray-700 text-xs font-medium cursor-pointer disabled:opacity-50"
+                                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-white hover:bg-gray-50 border border-gray-300 text-gray-800 text-xs font-medium cursor-pointer transition-colors disabled:opacity-50"
                                 >
-                                    {checking ? 'Đang kiểm tra...' : 'Kiểm tra phiên'}
+                                    <span className="flex items-center gap-2">
+                                        <svg viewBox="0 0 24 24" className="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                                            <polyline points="22 4 12 14.01 9 11.01" />
+                                        </svg>
+                                        {checking ? 'Đang kiểm tra...' : 'Kiểm tra phiên'}
+                                    </span>
+                                    <span className="text-[11px] text-gray-400">Live</span>
                                 </button>
+
                                 <button
                                     type="button"
                                     onClick={() => { setTestInitialGroup(null); setShowTestModal(true); }}
                                     disabled={!isActive}
-                                    className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium border-none cursor-pointer disabled:opacity-50"
+                                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
                                 >
-                                    Gửi thử
+                                    <span className="flex items-center gap-2">
+                                        <svg viewBox="0 0 24 24" className="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <line x1="22" y1="2" x2="11" y2="13" />
+                                            <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                                        </svg>
+                                        Gửi thử tin nhắn
+                                    </span>
+                                    <span className="text-[11px] text-amber-700/80">SĐT / Nhóm</span>
                                 </button>
-                                {isActive && (
-                                    <button
-                                        type="button"
-                                        onClick={handleLogout}
-                                        disabled={loggingOut}
-                                        className="px-3.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-medium cursor-pointer disabled:opacity-50"
-                                    >
-                                        {loggingOut ? 'Đang đăng xuất...' : 'Đăng xuất'}
-                                    </button>
-                                )}
                             </div>
-                        </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t border-gray-100 text-xs">
-                            <div className="bg-gray-50 rounded-lg p-3 border border-gray-100">
-                                <p className="text-gray-500 font-medium">Mốc kích hoạt gần nhất</p>
-                                <p className="text-gray-800 font-semibold mt-0.5">{estimate?.activatedText || 'Chưa ghi nhận'}</p>
-                            </div>
-                            <div className="bg-gray-50 rounded-lg p-3 border border-gray-100">
-                                <p className="text-gray-500 font-medium">Ước tính thời hạn phiên</p>
-                                <p className="text-gray-800 mt-0.5">{estimate?.summaryText || 'Khoảng 14 – 30 ngày kể từ lúc quét QR.'}</p>
-                            </div>
+                            {isActive && (
+                                <button
+                                    type="button"
+                                    onClick={handleLogout}
+                                    disabled={loggingOut}
+                                    className="w-full flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-medium cursor-pointer transition-colors disabled:opacity-50 mt-1"
+                                >
+                                    <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                                        <polyline points="16 17 21 12 16 7" />
+                                        <line x1="21" y1="12" x2="9" y2="12" />
+                                    </svg>
+                                    {loggingOut ? 'Đang đăng xuất...' : 'Đăng xuất phiên Zalo'}
+                                </button>
+                            )}
                         </div>
                     </div>
                 </div>
