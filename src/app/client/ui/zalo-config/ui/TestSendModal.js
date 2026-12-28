@@ -43,11 +43,14 @@ export default function TestSendModal({ open, onClose, accountId = '', accountNa
             if (initialGroup?.groupId) {
                 setTargetType('group');
                 setGroupId(initialGroup.groupId);
-            } else if (!groupId && groups.length > 0) {
-                setGroupId(groups[0].groupId);
+            } else {
+                const stillValid = groups.some(g => String(g.groupId) === String(groupId));
+                if (!stillValid) {
+                    setGroupId(groups.length > 0 ? groups[0].groupId : '');
+                }
             }
         }
-    }, [open, initialGroup, groups]);
+    }, [open, initialGroup, groups, accountId]);
 
     const handleSend = async (e) => {
         e.preventDefault();

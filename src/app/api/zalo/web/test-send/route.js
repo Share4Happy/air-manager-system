@@ -37,6 +37,9 @@ export async function POST(req) {
         if (!account) {
             return NextResponse.json({ success: false, message: 'Không tìm thấy tài khoản Zalo đã chọn.' }, { status: 404 });
         }
+        if (account.sessionStatus !== 'active') {
+            return NextResponse.json({ success: false, message: `Tài khoản Zalo "${account.name || ''}" chưa đăng nhập hoặc đã hết hạn.` }, { status: 400 });
+        }
 
         const resp = targetType === 'group'
             ? await sendToGroup(account._id, { groupId, text, imageDataUrl, imageName, waitIfLimited: false })

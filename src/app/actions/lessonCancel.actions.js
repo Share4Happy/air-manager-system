@@ -297,7 +297,8 @@ export async function sendCancelNotificationAction(formData) {
                             data: {
                                 error_code: ok ? 0 : -1,
                                 error_message: ok ? '' : errMsg,
-                                message: groupText,
+                                message: groupText || (imageDataUrl ? `[Ảnh đính kèm: ${imageName || 'image'}]` : ''),
+                                hasImage: Boolean(imageDataUrl),
                                 targetType: 'group',
                                 recipients: [g.groupId],
                                 recipientNames: [g.name],
@@ -467,7 +468,8 @@ export async function sendTestCareNotificationAction(formData) {
                         data: {
                             error_code: ok ? 0 : -1,
                             error_message: ok ? '' : errMsg,
-                            message: text,
+                            message: text || (imageDataUrl ? `[Ảnh đính kèm: ${imageName || 'image'}]` : ''),
+                            hasImage: Boolean(imageDataUrl),
                             targetType: 'group',
                             recipients: [testGroupId],
                             recipientNames: [testGroupName || `Nhóm ${testGroupId}`],
@@ -505,7 +507,8 @@ export async function sendTestCareNotificationAction(formData) {
                     data: {
                         error_code: ok ? 0 : -1,
                         error_message: ok ? '' : errMsg,
-                        message: text,
+                        message: text || (imageDataUrl ? `[Ảnh đính kèm: ${imageName || 'image'}]` : ''),
+                        hasImage: Boolean(imageDataUrl),
                         targetType: 'phone',
                         recipients: [testPhone],
                         recipientNames: [testPhone],
