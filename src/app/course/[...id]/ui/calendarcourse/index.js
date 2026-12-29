@@ -248,6 +248,7 @@ export const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone,
     const [form, setForm] = useState(initialFormState);
     const [open, setOpen] = useState({ topic: false, teacher: false, assist: false, room: false });
     const [saving, setSaving] = useState(false);
+    const [confirmingDelete, setConfirmingDelete] = useState(false);
     const [studentSearch, setStudentSearch] = useState('');
     const isStudentListLocked = false;
 
@@ -347,6 +348,29 @@ export const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone,
             setSaving(false);
         }
     }, [form, allTeachers, courseTeacherEntries, topicMap, course._id, lesson, isEditMode, isMakeupLesson, onDone]);
+
+    const handleDeleteMakeup = useCallback(async () => {
+        if (!isEditMode || !isMakeupLesson || !lesson?._id) return;
+        setConfirmingDelete(false);
+        setSaving(true);
+        try {
+            const res = await fetch('/api/course/ucalendarcourse', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    courseId: course._id,
+                    detailId: lesson._id,
+                    type: 'delete-makeup-lesson',
+                }),
+            });
+            const json = await res.json();
+            onDone(form, res.ok && json.status === 2, json.mes || (res.ok ? 'Đã xóa buổi học bù thành công.' : 'Xóa buổi học bù thất bại.'));
+        } catch (err) {
+            onDone(form, false, err.message || 'Lỗi kết nối máy chủ');
+        } finally {
+            setSaving(false);
+        }
+    }, [isEditMode, isMakeupLesson, lesson, course._id, form, onDone]);
 
     const availableTeachers = useMemo(() => courseTeachers.filter(t => t !== form.TeachingAs), [courseTeachers, form.TeachingAs]);
     const availableAssistants = useMemo(() => courseAssistants.filter(t => t !== form.Teacher), [courseAssistants, form.Teacher]);
@@ -598,21 +622,54 @@ export const LessonForm = React.memo(({ mode = 'makeup', course, lesson, onDone,
             </div>
 
             {/* Footer Buttons */}
-            <div className="p-3 border-t border-[var(--border-color)] flex gap-2 justify-end bg-[var(--bg-secondary)]/30">
-                <button
-                    type="button"
-                    className="px-4 py-2 text-xs md:text-sm font-medium rounded border border-[var(--border-color)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] transition-colors"
-                    onClick={onCancel}
-                >
-                    Hủy bỏ
-                </button>
-                <button
-                    type="button"
-                    className="px-5 py-2 text-xs md:text-sm font-medium rounded bg-[#1565c0] hover:bg-[#0d47a1] text-white shadow-xs transition-all flex items-center gap-1.5"
-                    onClick={save}
-                >
-                    <span>{isEditMode ? (isMakeupLesson ? 'Cập nhật buổi học bù' : 'Cập nhật buổi học') : 'Lưu buổi học bù'}</span>
-                </button>
+            <div className="p-3 border-t border-[var(--border-color)] flex gap-2 items-center justify-between flex-wrap bg-[var(--bg-secondary)]/30">
+                <div>
+                    {isEditMode && isMakeupLesson && (
+                        confirmingDelete ? (
+                            <div className="flex items-center gap-1.5">
+                                <span className="text-xs text-rose-700 font-medium">Xóa buổi bù này?</span>
+                                <button
+                                    type="button"
+                                    className="px-2.5 py-1.5 text-xs font-medium rounded border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 cursor-pointer"
+                                    onClick={() => setConfirmingDelete(false)}
+                                >
+                                    Không
+                                </button>
+                                <button
+                                    type="button"
+                                    className="px-2.5 py-1.5 text-xs font-medium rounded bg-rose-600 hover:bg-rose-700 text-white border-none cursor-pointer"
+                                    onClick={handleDeleteMakeup}
+                                >
+                                    Xác nhận xóa
+                                </button>
+                            </div>
+                        ) : (
+                            <button
+                                type="button"
+                                className="px-3 py-2 text-xs md:text-sm font-medium rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 transition-colors cursor-pointer"
+                                onClick={() => setConfirmingDelete(true)}
+                            >
+                                Xóa buổi bù
+                            </button>
+                        )
+                    )}
+                </div>
+                <div className="flex gap-2">
+                    <button
+                        type="button"
+                        className="px-4 py-2 text-xs md:text-sm font-medium rounded border border-[var(--border-color)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                        onClick={onCancel}
+                    >
+                        Hủy bỏ
+                    </button>
+                    <button
+                        type="button"
+                        className="px-5 py-2 text-xs md:text-sm font-medium rounded bg-[#1565c0] hover:bg-[#0d47a1] text-white shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                        onClick={save}
+                    >
+                        <span>{isEditMode ? (isMakeupLesson ? 'Cập nhật buổi học bù' : 'Cập nhật buổi học') : 'Lưu buổi học bù'}</span>
+                    </button>
+                </div>
             </div>
         </>
     );
