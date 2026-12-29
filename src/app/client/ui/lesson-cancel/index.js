@@ -6,7 +6,7 @@ import Noti from '@/components/(features)/(noti)/noti';
 import Toolbar from '@/components/(ui)/(toolbar)';
 import DateInput from '@/components/(ui)/(input)/DateInput';
 import SettingZalo from '@/app/client/ui/zalo';
-import { fmtDate, progressBadge, kindBadge, careBadge, zaloBadge } from './constants';
+import { fmtDate, fmtTime, progressBadge, kindBadge, careBadge, zaloBadge } from './constants';
 import ExpandedClassDetails from './ExpandedClassDetails';
 import SendZaloPopup from './SendZaloPopup';
 import TemplatesPopup from './TemplatesPopup';
@@ -338,14 +338,44 @@ export default function LessonCancelTab({ user = [], users = [], zaloData = [] }
                                                 <td className="p-2.5 whitespace-nowrap">{careBadge(item)}</td>
                                                 <td className="p-2.5 whitespace-nowrap">{zaloBadge(item)}</td>
                                                 <td className="p-2.5" onClick={e => e.stopPropagation()}>
-                                                    <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
-                                                        <button
-                                                            onClick={() => setNotifyTarget(item)}
-                                                            className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-medium cursor-pointer border-none hover:bg-emerald-700 shadow-xs transition-colors"
-                                                        >
-                                                            Đã thông báo
-                                                        </button>
-                                                    </div>
+                                                    {(() => {
+                                                        const careConfirmations = (item.notify?.confirmations || []).filter(cf => cf.action === 'care');
+                                                        const lastConfirm = careConfirmations.length > 0 ? careConfirmations[careConfirmations.length - 1] : null;
+                                                        const isNotified = careConfirmations.length > 0 || (item.notify?.status === 'notified' && item.notify?.method === 'care');
+                                                        const confirmTime = lastConfirm?.at || item.notify?.notifiedAt;
+                                                        const confirmName = lastConfirm?.name || '';
+                                                        const tooltip = isNotified
+                                                            ? `Đã thông báo${confirmName ? ` bởi ${confirmName}` : ''}${confirmTime ? ` lúc ${fmtTime(confirmTime)} ${fmtDate(confirmTime)}` : ''} — nhấn để xem hoặc xác nhận lại`
+                                                            : 'Nhấn để xác nhận đã thông báo cho phụ huynh';
+                                                        return (
+                                                            <div className="flex flex-col items-center justify-center gap-0.5 whitespace-nowrap">
+                                                                <button
+                                                                    onClick={() => setNotifyTarget(item)}
+                                                                    title={tooltip}
+                                                                    className={isNotified
+                                                                        ? 'inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-50 border border-emerald-300 text-emerald-700 text-xs font-semibold cursor-pointer hover:bg-emerald-100 transition-colors'
+                                                                        : 'inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500 border border-amber-500 text-white text-xs font-medium cursor-pointer hover:bg-amber-600 shadow-xs transition-colors'
+                                                                    }
+                                                                >
+                                                                    {isNotified ? (
+                                                                        <>
+                                                                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" width={10} height={10} fill="currentColor" className="shrink-0">
+                                                                                <path d="M438.6 105.4c12.5 12.5 12.5 32.8 0 45.3l-256 256c-12.5 12.5-32.8 12.5-45.3 0l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0L160 338.7 393.4 105.4c12.5-12.5 32.8-12.5 45.3 0z" />
+                                                                            </svg>
+                                                                            Đã thông báo
+                                                                        </>
+                                                                    ) : (
+                                                                        'Chưa thông báo'
+                                                                    )}
+                                                                </button>
+                                                                {isNotified && confirmTime && (
+                                                                    <span className="text-[10px] text-emerald-700/80 leading-tight">
+                                                                        {fmtTime(confirmTime)} {fmtDate(confirmTime)}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    })()}
                                                 </td>
                                             </tr>
                                             {isOpen && (
