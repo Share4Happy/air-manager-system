@@ -87,8 +87,13 @@ export async function GET(req) {
             _id: String(c._id),
             courseCode: c.course?.ID || c.course?.Name || 'Lớp học',
             pendingCount: Array.isArray(c.pendingQueue) ? c.pendingQueue.length : 0,
+            hasImage: Boolean(c.pendingImageDataUrl),
             queueResumeAt: c.queueResumeAt,
             zaloName: c.zalo?.name || '',
+            nextRecipients: (c.pendingQueue || []).slice(0, 5).map(t => ({
+                name: t.name || '',
+                phone: t.phone || '',
+            })),
         }));
 
         const reportQueues = (reportRaw || []).map(r => ({
@@ -211,6 +216,23 @@ export async function DELETE(req) {
 
     try {
         const { searchParams } = new URL(req.url);
+        const careQueueId = String(searchParams.get('careQueueId') || '').trim();
+        if (careQueueId) {
+            if (!mongoose.Types.ObjectId.isValid(careQueueId)) {
+                return NextResponse.json({ success: false, message: 'ID hàng chờ không hợp lệ.' }, { status: 400 });
+            }
+            await connectDB();
+            const updated = await LessonNotify.findByIdAndUpdate(
+                careQueueId,
+                { $set: { pendingQueue: [], pendingText: '', pendingImageDataUrl: '', pendingImageName: '', queueResumeAt: null } },
+                { new: true }
+            ).lean();
+            if (!updated) {
+                return NextResponse.json({ success: false, message: 'Không tìm thấy hàng chờ thông báo nghỉ.' }, { status: 404 });
+            }
+            return NextResponse.json({ success: true, message: 'Đã hủy hàng chờ thông báo nghỉ.' });
+        }
+
         const jobId = String(searchParams.get('jobId') || '').trim();
         if (!jobId || !mongoose.Types.ObjectId.isValid(jobId)) {
             return NextResponse.json({ success: false, message: 'ID lịch trình không hợp lệ.' }, { status: 400 });

@@ -123,6 +123,21 @@ export default function QueuePanel() {
         }
     };
 
+    const handleDeleteCareQueue = async (c) => {
+        if (!confirm(`Bạn có chắc muốn hủy hàng chờ thông báo nghỉ lớp "${c.courseCode}" (${c.pendingCount} tin)?`)) return;
+        setDeletingJobId(c._id);
+        try {
+            const res = await fetch(`/api/zalo/queue?careQueueId=${c._id}`, { method: 'DELETE' });
+            const json = await res.json();
+            showNoti(Boolean(json.success), json.message || (json.success ? 'Đã hủy hàng chờ.' : 'Hủy thất bại.'));
+            if (json.success) await fetchQueue(true);
+        } catch (err) {
+            showNoti(false, err?.message || 'Lỗi hủy hàng chờ.');
+        } finally {
+            setDeletingJobId('');
+        }
+    };
+
     const totalPendingMsgs =
         jobs.reduce((acc, j) => acc + (j.pendingCount || 0), 0) +
         careQueues.reduce((acc, c) => acc + (c.pendingCount || 0), 0) +
@@ -333,12 +348,35 @@ export default function QueuePanel() {
                     </h5>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
                         {careQueues.map(c => (
-                            <div key={c._id} className="p-3 rounded-lg border border-amber-200 bg-amber-50/50 flex items-center justify-between">
-                                <div>
-                                    <p className="font-semibold text-gray-800">Thông báo nghỉ — {c.courseCode}</p>
-                                    <p className="text-gray-500">Zalo: {c.zaloName || '—'} • Tiếp tục: <strong>{fmtDateTime(c.queueResumeAt)}</strong></p>
+                            <div key={c._id} className="p-3 rounded-lg border border-amber-200 bg-amber-50/50 flex flex-col gap-2">
+                                <div className="flex items-start justify-between gap-2">
+                                    <div>
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <p className="font-semibold text-gray-800">Thông báo nghỉ — {c.courseCode}</p>
+                                            {c.hasImage && (
+                                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-medium">Có ảnh</span>
+                                            )}
+                                        </div>
+                                        <p className="text-gray-500 mt-0.5">Zalo: {c.zaloName || '—'} • Tiếp tục: <strong>{fmtDateTime(c.queueResumeAt)}</strong></p>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-semibold">{c.pendingCount} tin</span>
+                                        <button
+                                            type="button"
+                                            disabled={deletingJobId === c._id}
+                                            onClick={() => handleDeleteCareQueue(c)}
+                                            className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                                        >
+                                            {deletingJobId === c._id ? 'Đang hủy...' : 'Hủy'}
+                                        </button>
+                                    </div>
                                 </div>
-                                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-semibold">{c.pendingCount} tin</span>
+                                {Array.isArray(c.nextRecipients) && c.nextRecipients.length > 0 && (
+                                    <p className="text-[11px] text-gray-600 truncate">
+                                        Tiếp theo: {c.nextRecipients.map(r => r.name ? `${r.name} (${r.phone})` : r.phone).join(', ')}
+                                        {c.pendingCount > c.nextRecipients.length ? ` ... (+${c.pendingCount - c.nextRecipients.length})` : ''}
+                                    </p>
+                                )}
                             </div>
                         ))}
                         {reportQueues.map(r => (

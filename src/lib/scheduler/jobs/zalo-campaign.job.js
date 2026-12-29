@@ -4,7 +4,7 @@ import Customer from "@/models/customer";
 import Student from "@/models/student";
 import Variant from "@/models/variant";
 import Logs from "@/models/log";
-import { sendByPhone, sendFriendByPhone, sendResponseOk, sendResponseError, extractSendUid } from '@/function/zalo-sender';
+import { sendByPhone, sendFriendByPhone, sendResponseOk, sendResponseError, sendResponseErrorCode, extractSendUid } from '@/function/zalo-sender';
 
 const BATCH_MAX = 10;
 const GATEWAY_ACTIONS = ['sendMessage', 'addFriend'];
@@ -40,7 +40,7 @@ function chunk(arr, size) {
     return out;
 }
 
-async function writeBatchLog({ task, job, message, hasImage = false, success, errorMessage }) {
+async function writeBatchLog({ task, job, message, hasImage = false, success, errorMessage, errorCode = null }) {
     const isStudent = task.person.type === true;
     const logTargetField = isStudent ? { student: task.person._id, customer: null } : { customer: task.person._id, student: null };
     const newLog = await Logs.create({
@@ -48,7 +48,7 @@ async function writeBatchLog({ task, job, message, hasImage = false, success, er
             status: success,
             message: success ? 'Gửi thành công' : (errorMessage || 'Gửi thất bại'),
             data: {
-                error_code: success ? 0 : -1,
+                error_code: success ? 0 : (typeof errorCode === 'number' ? errorCode : -1),
                 error_message: success ? '' : (errorMessage || ''),
                 message: message || '',
                 hasImage: Boolean(hasImage),
@@ -113,22 +113,35 @@ async function sendBatchChunk({ job, zaloAccount, actionType, text, entries }) {
     for (let i = 0; i < entries.length; i++) {
         const e = entries[i];
         const phone = getTargetPhone(e.targetDoc);
+        const isStudent = e.task.person.type === true;
+        let savedUid = e.task.person?.uid || '';
+        if (!savedUid) {
+            if (isStudent) {
+                savedUid = e.targetDoc?.Uid || '';
+            } else {
+                const matchedUid = (e.targetDoc?.uid || []).find(u => String(u.zalo) === String(zaloAccount._id));
+                savedUid = matchedUid?.uid || '';
+            }
+        }
         let success = false;
         let errorMessage = '';
+        let errorCode = 0;
         let resolvedUid = null;
         try {
             const resp = actionType === 'sendMessage'
-                ? await sendByPhone(zaloAccount._id, { phone, text, imageDataUrl, imageName, waitIfLimited: true })
-                : await sendFriendByPhone(zaloAccount._id, { phone, message: text, waitIfLimited: true });
+                ? await sendByPhone(zaloAccount._id, { phone, uid: savedUid || undefined, text, imageDataUrl, imageName, waitIfLimited: true })
+                : await sendFriendByPhone(zaloAccount._id, { phone, uid: savedUid || undefined, message: text, waitIfLimited: true });
             success = sendResponseOk(resp);
             errorMessage = sendResponseError(resp);
+            errorCode = success ? 0 : sendResponseErrorCode(resp);
             resolvedUid = extractSendUid(resp);
         } catch (err) {
             success = false;
             errorMessage = err?.message || 'Lỗi gửi qua Zalo Web';
+            errorCode = typeof err?.errorCode === 'number' ? err.errorCode : -1;
         }
         const displayMsg = text || (imageDataUrl ? `[Ảnh đính kèm: ${imageName || 'image'}]` : '');
-        const logId = await writeBatchLog({ task: e.task, job, message: displayMsg, hasImage: Boolean(imageDataUrl), success, errorMessage });
+        const logId = await writeBatchLog({ task: e.task, job, message: displayMsg, hasImage: Boolean(imageDataUrl), success, errorMessage, errorCode });
         await markTaskDone({ job, task: e.task, logId, success });
         if (success && resolvedUid && resolvedUid !== e.task.person.uid) {
             updateResolvedUid(e.targetDoc, { uid: resolvedUid }, job.zaloAccount, e.task.person.type === true);

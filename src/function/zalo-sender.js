@@ -81,6 +81,7 @@ export async function sendByPhone(accountIdOrNull, { phone, uid, text, image = n
                         uid: res.uid || null,
                         name: res.name || '',
                         msgId: res.msgId || '',
+                        error_code: res.ok ? 0 : (res.raw?.error_code ?? -1),
                         error_message: res.errorMessage || '',
                     },
                 ],
@@ -96,6 +97,7 @@ export async function sendByPhone(accountIdOrNull, { phone, uid, text, image = n
                     {
                         status: 'failed',
                         uid: null,
+                        error_code: err?.errorCode ?? -1,
                         error_message: err?.message || 'Lỗi gửi tin nhắn Zalo Web.',
                     },
                 ],
@@ -127,6 +129,7 @@ export async function sendToGroup(accountIdOrNull, { groupId, text, image = null
                         status: res.ok ? 'success' : 'failed',
                         groupId: res.groupId,
                         msgId: res.msgId || '',
+                        error_code: res.ok ? 0 : (res.raw?.error_code ?? -1),
                         error_message: res.errorMessage || '',
                     },
                 ],
@@ -142,6 +145,7 @@ export async function sendToGroup(accountIdOrNull, { groupId, text, image = null
                     {
                         status: 'failed',
                         groupId,
+                        error_code: err?.errorCode ?? -1,
                         error_message: err?.message || 'Lỗi gửi tin nhắn nhóm Zalo Web.',
                     },
                 ],
@@ -207,4 +211,12 @@ export function sendResponseError(resp) {
         return r.error_message || r.message || '';
     }
     return resp?.data?.error_message || resp?.data?.message || '';
+}
+
+export function sendResponseErrorCode(resp) {
+    if (Array.isArray(resp?.data?.results)) {
+        const r = resp.data.results[0] || {};
+        if (typeof r.error_code === 'number') return r.error_code;
+    }
+    return typeof resp?.data?.error_code === 'number' ? resp.data.error_code : -1;
 }

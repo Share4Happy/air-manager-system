@@ -23,6 +23,7 @@ const PendingQueueSchema = new Schema(
     {
         phone: { type: String },
         name: { type: String },
+        uid: { type: String, default: '' },
         _id: { type: Schema.Types.ObjectId, ref: 'student' },
         ID: { type: String },
         vars: { type: Schema.Types.Mixed, default: {} },
@@ -46,6 +47,8 @@ const LessonNotifySchema = new Schema(
         batchId: { type: String, default: '' },
         pendingQueue: { type: [PendingQueueSchema], default: [] },
         pendingText: { type: String, default: '' },
+        pendingImageDataUrl: { type: String, default: '' },
+        pendingImageName: { type: String, default: '' },
         queueResumeAt: { type: Date, default: null },
     },
     { timestamps: true }

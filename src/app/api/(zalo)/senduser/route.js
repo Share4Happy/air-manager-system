@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import PostStudent from '@/models/student';
 import Logs from '@/models/log';
 import connectToDB from '@/config/connectDB';
-import { sendByPhone, getActiveZaloAccount, extractSendUid, sendResponseOk, sendResponseError } from '@/function/zalo-sender';
+import { sendByPhone, getActiveZaloAccount, extractSendUid, sendResponseOk, sendResponseError, sendResponseErrorCode } from '@/function/zalo-sender';
 import { authorize } from '@/utils/authorize';
 
 export async function POST(request) {
@@ -56,18 +56,20 @@ export async function POST(request) {
         const zaloAccount = await getActiveZaloAccount();
         const response = await sendByPhone(zaloAccount._id, {
             phone: student.Phone,
+            uid: student.Uid || undefined,
             text: personalizedMessage,
         });
 
         const ok = sendResponseOk(response);
         const errMsg = sendResponseError(response);
+        const errCode = ok ? 0 : sendResponseErrorCode(response);
         try {
             await Logs.create({
                 status: {
                     status: ok,
                     message: ok ? 'Gửi tin nhắn thành công' : (errMsg || 'Zalo Web gửi tin nhắn thất bại.'),
                     data: {
-                        error_code: ok ? 0 : -1,
+                        error_code: errCode,
                         error_message: ok ? '' : errMsg,
                         message: personalizedMessage,
                         targetType: 'phone',

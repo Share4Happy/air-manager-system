@@ -10,7 +10,7 @@ import Logs from '@/models/log';
 import checkAuthToken from '@/utils/checktoken';
 import { user_data } from '@/data/actions/get';
 import { getReportSendSettings, countHourlySent, sleep, fmtDate, computeResumeAt, fmtTime } from '@/function/report';
-import { sendByPhone, sendToGroup, sendResponseOk, sendResponseError } from '@/function/zalo-sender';
+import { sendByPhone, sendToGroup, sendResponseOk, sendResponseError, sendResponseErrorCode, extractSendUid } from '@/function/zalo-sender';
 import { getEportfolioUrl } from '@/utils/env';
 import { srcImage } from '@/function/index';
 
@@ -37,87 +37,73 @@ async function requireAdminSale() {
     return { ok: true, user };
 }
 
-async function runCancelSendLoop({ courseId, detailId, recipients, message, imageDataUrl = '', imageName = '', zaloId, zalo, createBy, batchId }) {
-    const settings = await getReportSendSettings();
-    let rec = await LessonNotify.findOne({ course: courseId, detailId });
-    let sent = 0;
-    for (let i = 0; i < recipients.length; i++) {
-        if (i > 0) {
-            const delayMin = settings.staggerMinMin + Math.random() * (settings.staggerMaxMin - settings.staggerMinMin);
-            await sleep(Math.round(delayMin * 60 * 1000));
-        }
-        const sentCount = await countHourlySent(zaloId);
-        if (sentCount >= settings.hourlyLimit) {
-            const pendingQueue = recipients.slice(i).map(r => ({ phone: r.phone, name: r.name || '', _id: r._id, ID: r.ID, vars: r.vars }));
-            if (!rec) rec = await LessonNotify.findOne({ course: courseId, detailId });
-            if (rec) {
-                rec.pendingQueue = pendingQueue;
-                rec.pendingText = message;
-                rec.queueResumeAt = computeResumeAt();
-                rec.zalo = zaloId;
-                rec.batchId = batchId || '';
-                await rec.save();
-            }
-            return { blocked: true, queued: pendingQueue.length, resumeAt: rec?.queueResumeAt || null };
-        }
-        const r = recipients[i];
-        let ok = false;
-        let errMsg = '';
-        try {
-            const text = renderCareTemplate(message, r.vars);
-            const resp = await sendByPhone(zalo._id, { phone: r.phone, text, imageDataUrl, imageName });
-            ok = sendResponseOk(resp);
-            errMsg = sendResponseError(resp);
-        } catch (err) {
-            ok = false;
-            errMsg = err?.message || 'Lỗi gửi tin nhắn';
-        }
-        sent++;
-        if (!rec) {
-            rec = await LessonNotify.findOne({ course: courseId, detailId });
-        }
-        if (rec) {
-            const idx = rec.students.findIndex(x => String(x.ID) === String(r.ID));
-            const st = { ID: r.ID, status: 'pending', zaloStatus: ok ? 'sent' : 'failed', zaloAt: new Date() };
-            if (idx >= 0) {
-                rec.students[idx].zaloStatus = ok ? 'sent' : 'failed';
-                rec.students[idx].zaloAt = new Date();
-            } else {
-                rec.students.push(st);
-            }
-            await rec.save();
-        }
-        try {
-            await Logs.create({
-                status: {
-                    status: ok,
-                    message: ok ? 'Đã gửi thông báo nghỉ' : (errMsg || 'Gửi thông báo nghỉ thất bại'),
-                    data: {
-                        error_code: ok ? 0 : -1,
-                        error_message: ok ? '' : errMsg,
-                        message: renderCareTemplate(message, r.vars),
-                        recipients: [r.phone],
-                        recipientNames: [r.name || ''],
-                        batchId,
-                    },
-                },
-                type: 'sendCare',
-                createBy,
-                student: r._id,
-                zalo: zaloId,
-                schedule: null,
-            });
-        } catch (e) {
-            console.error('[sendCare] log error:', e.message);
-        }
+async function sendOneCareRecipient({ courseId, detailId, r, message, imageDataUrl = '', imageName = '', zaloId, zalo, createBy, batchId }) {
+    const text = renderCareTemplate(message, r.vars || {});
+    let ok = false;
+    let errMsg = '';
+    let errCode = 0;
+    let resolvedUid = null;
+    try {
+        const resp = await sendByPhone(zalo._id, {
+            phone: r.phone,
+            uid: r.uid || undefined,
+            text,
+            imageDataUrl,
+            imageName,
+        });
+        ok = sendResponseOk(resp);
+        errMsg = sendResponseError(resp);
+        errCode = ok ? 0 : sendResponseErrorCode(resp);
+        resolvedUid = extractSendUid(resp);
+    } catch (err) {
+        ok = false;
+        errMsg = err?.message || 'Lỗi gửi tin nhắn';
+        errCode = typeof err?.errorCode === 'number' ? err.errorCode : -1;
     }
+
+    if (ok && resolvedUid && !r.uid && r._id) {
+        Student.updateOne({ _id: r._id, $or: [{ Uid: null }, { Uid: '' }, { Uid: { $exists: false } }] }, { $set: { Uid: resolvedUid } }).catch(() => {});
+    }
+
+    const rec = await LessonNotify.findOne({ course: courseId, detailId });
     if (rec) {
-        rec.pendingQueue = [];
-        rec.pendingText = '';
-        rec.queueResumeAt = null;
+        const idx = rec.students.findIndex(x => String(x.ID) === String(r.ID));
+        const st = { ID: r.ID, status: 'pending', zaloStatus: ok ? 'sent' : 'failed', zaloAt: new Date() };
+        if (idx >= 0) {
+            rec.students[idx].zaloStatus = ok ? 'sent' : 'failed';
+            rec.students[idx].zaloAt = new Date();
+        } else {
+            rec.students.push(st);
+        }
         await rec.save();
     }
-    return { blocked: false, sent };
+
+    try {
+        await Logs.create({
+            status: {
+                status: ok,
+                message: ok ? 'Đã gửi thông báo nghỉ' : (errMsg || 'Gửi thông báo nghỉ thất bại'),
+                data: {
+                    error_code: errCode,
+                    error_message: ok ? '' : errMsg,
+                    message: text || (imageDataUrl ? `[Ảnh đính kèm: ${imageName || 'image'}]` : ''),
+                    hasImage: Boolean(imageDataUrl),
+                    targetType: 'phone',
+                    recipients: [r.phone],
+                    recipientNames: [r.name || ''],
+                    batchId,
+                },
+            },
+            type: 'sendCare',
+            createBy,
+            student: r._id,
+            zalo: zaloId,
+            schedule: null,
+        });
+    } catch (e) {
+        console.error('[sendCare] log error:', e.message);
+    }
+    return { ok, errMsg };
 }
 
 async function buildCareRecipients({ course, lesson, courseId, detailId }) {
@@ -150,7 +136,7 @@ async function buildCareRecipients({ course, lesson, courseId, detailId }) {
 
     const studentIds = (course.Student || []).map(s => s.ID).filter(Boolean);
     const students = studentIds.length
-        ? await Student.find({ ID: { $in: studentIds } }).select('_id ID Name ParentName Phone').lean()
+        ? await Student.find({ ID: { $in: studentIds } }).select('_id ID Name ParentName Phone Uid').lean()
         : [];
     const courseName = course.Name || course.ID;
     const lessonDay = lesson.Day ? fmtDate(lesson.Day) : '';
@@ -173,7 +159,7 @@ async function buildCareRecipients({ course, lesson, courseId, detailId }) {
                 NhanXetGV: cmtVal,
                 LinkEportfolio: `${getEportfolioUrl()}/e-portfolio/${s._id}`,
             };
-            return { name: s.ParentName || s.Name, phone: s.Phone, _id: s._id, ID: s.ID, vars };
+            return { name: s.ParentName || s.Name, phone: s.Phone, uid: s.Uid || '', _id: s._id, ID: s.ID, vars };
         });
 }
 
@@ -276,13 +262,16 @@ export async function sendCancelNotificationAction(formData) {
             for (const g of selectedGroups) {
                 let ok = false;
                 let errMsg = '';
+                let errCode = 0;
                 try {
                     const resp = await sendToGroup(zalo._id, { groupId: g.groupId, text: groupText, imageDataUrl, imageName });
                     ok = sendResponseOk(resp);
                     errMsg = sendResponseError(resp);
+                    errCode = ok ? 0 : sendResponseErrorCode(resp);
                 } catch (err) {
                     ok = false;
                     errMsg = err?.message || 'Lỗi gửi tin nhóm Zalo';
+                    errCode = typeof err?.errorCode === 'number' ? err.errorCode : -1;
                 }
                 if (ok) groupSentOk++;
                 else {
@@ -295,7 +284,7 @@ export async function sendCancelNotificationAction(formData) {
                             status: ok,
                             message: ok ? 'Đã gửi thông báo nghỉ vào nhóm' : (errMsg || 'Gửi thông báo nghỉ vào nhóm thất bại'),
                             data: {
-                                error_code: ok ? 0 : -1,
+                                error_code: errCode,
                                 error_message: ok ? '' : errMsg,
                                 message: groupText || (imageDataUrl ? `[Ảnh đính kèm: ${imageName || 'image'}]` : ''),
                                 hasImage: Boolean(imageDataUrl),
@@ -343,44 +332,55 @@ export async function sendCancelNotificationAction(formData) {
             };
         }
 
-        // Resume due pending queue (nếu có) trước, rồi gộp thêm người nhận mới
-        const now = new Date();
-        let resumeTargets = [];
-        if (rec && rec.pendingQueue?.length > 0 && rec.queueResumeAt && new Date(rec.queueResumeAt) <= now) {
-            resumeTargets = rec.pendingQueue.map(t => ({ phone: t.phone, name: t.name || '', _id: t._id, ID: t.ID, vars: t.vars || {} }));
-            rec.pendingQueue = [];
-            rec.pendingText = '';
-            rec.queueResumeAt = null;
-            await rec.save();
-        }
-        const combined = [...resumeTargets, ...recipients];
+        // Merge with existing pending queue (avoid duplicates by ID)
+        const existingQueue = Array.isArray(rec?.pendingQueue)
+            ? rec.pendingQueue.map(t => ({ phone: t.phone, name: t.name || '', uid: t.uid || '', _id: t._id, ID: t.ID, vars: t.vars || {} }))
+            : [];
+        const existingIds = new Set(existingQueue.map(t => String(t.ID)));
+        const newItems = recipients
+            .filter(r => !existingIds.has(String(r.ID)))
+            .map(r => ({ phone: r.phone, name: r.name || '', uid: r.uid || '', _id: r._id, ID: r.ID, vars: r.vars || {} }));
+        const combined = [...existingQueue, ...newItems];
 
         const settings = await getReportSendSettings();
         const sentCount = await countHourlySent(zaloId);
-        if (sentCount >= settings.hourlyLimit) {
-            const queue = combined.map(r => ({ phone: r.phone, name: r.name || '', _id: r._id, ID: r.ID, vars: r.vars }));
-            const resumeAt = computeResumeAt();
-            await LessonNotify.findOneAndUpdate(
-                { course: courseId, detailId },
-                { $set: { pendingQueue: queue, pendingText: message, queueResumeAt: resumeAt, zalo: zaloId, batchId } }
-            );
-            const groupPrefix = selectedGroups.length ? `Đã gửi ${groupSentOk}/${selectedGroups.length} nhóm Zalo. ` : '';
+        const hourlyBlocked = sentCount >= settings.hourlyLimit;
+        const resumeAt = hourlyBlocked ? computeResumeAt() : new Date();
+
+        await LessonNotify.findOneAndUpdate(
+            { course: courseId, detailId },
+            {
+                $set: {
+                    pendingQueue: combined,
+                    pendingText: message,
+                    pendingImageDataUrl: imageDataUrl || '',
+                    pendingImageName: imageName || '',
+                    queueResumeAt: resumeAt,
+                    zalo: zaloId,
+                    batchId,
+                },
+            },
+            { upsert: true }
+        );
+
+        const groupPrefix = selectedGroups.length ? `Đã gửi ${groupSentOk}/${selectedGroups.length} nhóm Zalo. ` : '';
+        if (hourlyBlocked) {
             return {
                 status: true,
                 queued: true,
-                message: `${groupPrefix}Đã đạt giới hạn tin/giờ (${settings.hourlyLimit}). ${queue.length} tin cá nhân đã vào hàng chờ, gửi từ ${fmtTime(resumeAt)}.`,
+                message: `${groupPrefix}Đã đạt giới hạn tin/giờ (${settings.hourlyLimit}). ${combined.length} tin cá nhân đã lưu vào hàng chờ, tiếp tục từ ${fmtTime(resumeAt)}.`,
             };
         }
 
-        runCancelSendLoop({ courseId, detailId, recipients: combined, message, imageDataUrl, imageName, zaloId, zalo, createBy: auth.user.id, batchId }).catch(err => {
-            console.error('[sendCare] loop error:', err?.message);
+        // Kick off sending the first due message immediately via persistent DB queue
+        processPendingCareSends().catch(err => {
+            console.error('[sendCare] immediate queue kick error:', err?.message);
         });
 
-        const total = combined.length;
-        const groupPrefix = selectedGroups.length ? `Đã gửi ${groupSentOk}/${selectedGroups.length} nhóm Zalo và ` : '';
         return {
             status: true,
-            message: `${groupPrefix}đang gửi thông báo cho ${total} học sinh được chọn (giãn cách theo cài đặt gửi tin).`,
+            queued: true,
+            message: `${groupPrefix}Đã lưu ${combined.length} tin cá nhân vào hàng chờ (gửi giãn cách ${settings.staggerMinMin}–${settings.staggerMaxMin} phút/tin, xem tiến trình tại Cấu hình Zalo → Hàng chờ).`,
         };
     } catch (err) {
         console.error('Send Cancel Notification Error:', err);
@@ -460,13 +460,14 @@ export async function sendTestCareNotificationAction(formData) {
             const resp = await sendToGroup(zalo._id, { groupId: testGroupId, text, imageDataUrl, imageName, waitIfLimited: false });
             const ok = sendResponseOk(resp);
             const errMsg = sendResponseError(resp);
+            const errCode = ok ? 0 : sendResponseErrorCode(resp);
             try {
                 await Logs.create({
                     status: {
                         status: ok,
                         message: ok ? 'Gửi thử thông báo nghỉ vào nhóm thành công' : (errMsg || 'Gửi thử nhóm thất bại'),
                         data: {
-                            error_code: ok ? 0 : -1,
+                            error_code: errCode,
                             error_message: ok ? '' : errMsg,
                             message: text || (imageDataUrl ? `[Ảnh đính kèm: ${imageName || 'image'}]` : ''),
                             hasImage: Boolean(imageDataUrl),
@@ -498,6 +499,7 @@ export async function sendTestCareNotificationAction(formData) {
         const resp = await sendByPhone(zalo._id, { phone: testPhone, text, imageDataUrl, imageName, waitIfLimited: false });
         const ok = sendResponseOk(resp);
         const errMsg = sendResponseError(resp);
+        const errCode = ok ? 0 : sendResponseErrorCode(resp);
 
         try {
             await Logs.create({
@@ -505,7 +507,7 @@ export async function sendTestCareNotificationAction(formData) {
                     status: ok,
                     message: ok ? 'Gửi thử thông báo nghỉ thành công' : (errMsg || 'Gửi thử thất bại'),
                     data: {
-                        error_code: ok ? 0 : -1,
+                        error_code: errCode,
                         error_message: ok ? '' : errMsg,
                         message: text || (imageDataUrl ? `[Ảnh đính kèm: ${imageName || 'image'}]` : ''),
                         hasImage: Boolean(imageDataUrl),
@@ -538,36 +540,82 @@ export async function sendTestCareNotificationAction(formData) {
 }
 
 export async function processPendingCareSends() {
+    if (globalThis.__care_queue_running) return;
+    globalThis.__care_queue_running = true;
     try {
         await connectDB();
+        const settings = await getReportSendSettings();
         const now = new Date();
         const recs = await LessonNotify.find({
-            pendingQueue: { $exists: true, $ne: [] },
+            'pendingQueue.0': { $exists: true },
             queueResumeAt: { $lte: now },
         }).lean();
+
         for (const rec of recs) {
             const zalo = rec.zalo ? await ZaloAccount.findById(rec.zalo).lean() : null;
             if (!zalo || zalo.sessionStatus !== 'active') continue;
-            const recipients = (rec.pendingQueue || []).map(t => ({ phone: t.phone, name: t.name || '', _id: t._id, ID: t.ID, vars: t.vars || {} }));
-            if (recipients.length === 0) continue;
-            await LessonNotify.updateOne(
-                { _id: rec._id },
-                { $set: { pendingQueue: [], pendingText: '', queueResumeAt: null } }
-            );
-            runCancelSendLoop({
+
+            const sentCount = await countHourlySent(rec.zalo);
+            if (sentCount >= settings.hourlyLimit) {
+                await LessonNotify.updateOne(
+                    { _id: rec._id },
+                    { $set: { queueResumeAt: computeResumeAt() } }
+                );
+                continue;
+            }
+
+            const queue = Array.isArray(rec.pendingQueue) ? rec.pendingQueue : [];
+            if (queue.length === 0) continue;
+
+            const first = queue[0];
+            const remaining = queue.slice(1);
+            const delayMin = settings.staggerMinMin + Math.random() * (settings.staggerMaxMin - settings.staggerMinMin);
+            const nextResumeAt = remaining.length > 0 ? new Date(Date.now() + Math.round(delayMin * 60 * 1000)) : null;
+
+            // Atomically claim the first recipient so concurrent ticks never double-send
+            const claimed = await LessonNotify.findOneAndUpdate(
+                {
+                    _id: rec._id,
+                    'pendingQueue.0': { $exists: true },
+                    queueResumeAt: { $lte: now },
+                },
+                {
+                    $set: {
+                        pendingQueue: remaining,
+                        queueResumeAt: nextResumeAt,
+                        ...(remaining.length === 0
+                            ? { pendingText: '', pendingImageDataUrl: '', pendingImageName: '' }
+                            : {}),
+                    },
+                },
+                { new: false }
+            ).lean();
+            if (!claimed) continue;
+
+            const r = {
+                phone: first.phone,
+                name: first.name || '',
+                uid: first.uid || '',
+                _id: first._id,
+                ID: first.ID,
+                vars: first.vars || {},
+            };
+            await sendOneCareRecipient({
                 courseId: rec.course,
                 detailId: rec.detailId,
-                recipients,
+                r,
                 message: rec.pendingText || '',
+                imageDataUrl: rec.pendingImageDataUrl || '',
+                imageName: rec.pendingImageName || '',
                 zaloId: rec.zalo,
                 zalo,
                 createBy: rec.notifiedBy || null,
                 batchId: rec.batchId || '',
-            }).catch(err => {
-                console.error('[sendCare] resume loop error:', err?.message);
             });
         }
     } catch (err) {
         console.error('[sendCare] process pending error:', err?.message);
+    } finally {
+        globalThis.__care_queue_running = false;
     }
 }

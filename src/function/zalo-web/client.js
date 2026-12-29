@@ -20,6 +20,10 @@ const DEFAULT_MIN_DELAY_MS = 2000;
 const sendWindows = globalThis.__zalo_web_send_windows || new Map();
 globalThis.__zalo_web_send_windows = sendWindows;
 
+const friendsCache = globalThis.__zalo_web_friends_cache || new Map();
+globalThis.__zalo_web_friends_cache = friendsCache;
+const FRIENDS_CACHE_TTL_MS = 5 * 60 * 1000;
+
 function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -319,33 +323,105 @@ export async function getZaloGroups(accountId = null) {
     return groups;
 }
 
+export async function getZaloFriends(accountId = null, { forceRefresh = false } = {}) {
+    const ctx = await loadActiveZaloWebAccount(accountId);
+    const cacheKey = String(ctx.account._id);
+    const cached = friendsCache.get(cacheKey);
+    if (!forceRefresh && cached && (Date.now() - cached.ts) < FRIENDS_CACHE_TTL_MS) {
+        return cached.list;
+    }
+
+    const profileBase = getServiceBaseUrl(ctx.session, 'profile', 'https://tt-profile-wpa.chat.zalo.me');
+    const res = await zaloWebGet(ctx, profileBase, '/api/social/friend/getfriends', {
+        incInvalid: 0,
+        page: 1,
+        count: 20000,
+        avatar_size: 120,
+        actiontime: 0,
+    });
+
+    if (!res || res.error_code !== 0) {
+        throw new Error(res?.error_message || `Không thể lấy danh sách bạn bè Zalo (${res?.error_code ?? 'unknown'}).`);
+    }
+
+    const rawList = Array.isArray(res.data)
+        ? res.data
+        : (Array.isArray(res.data?.friends) ? res.data.friends : []);
+
+    const list = rawList.map(f => ({
+        uid: String(f?.userId || f?.uid || ''),
+        name: String(f?.displayName || f?.zaloName || f?.display_name || ''),
+        phone: String(f?.phoneNumber || f?.phone_number || ''),
+        avatar: sanitizeAvatarUrl(f?.avatar || ''),
+    })).filter(f => f.uid);
+
+    friendsCache.set(cacheKey, { ts: Date.now(), list });
+    return list;
+}
+
 export async function findUserByPhone(accountId, phone) {
     const ctx = await loadActiveZaloWebAccount(accountId);
     const friendBase = getServiceBaseUrl(ctx.session, 'friend', 'https://tt-friend-wpa.chat.zalo.me');
     const normalized = normalizePhone(phone);
+    const localPhone = normalizeLocalPhone(phone);
     if (!normalized) throw new Error('Số điện thoại không hợp lệ.');
 
-    const res = await zaloWebGet(ctx, friendBase, '/api/friend/profile/get', {
-        phone: normalized,
-        avatar_size: 120,
-        language: 'vi',
-        imei: ctx.session.imei || '',
-        reqSrc: 40,
-    });
+    // 1. Try standard Zalo lookup (84...)
+    let lastError = null;
+    const candidates = [normalized];
+    if (localPhone && localPhone !== normalized) candidates.push(localPhone);
 
-    if (res && res.error_code === 0 && res.data) {
-        const data = res.data;
-        const uid = String(data.uid || data.userId || '');
-        if (uid) {
-            return {
-                uid,
-                name: String(data.display_name || data.zalo_name || data.displayName || ''),
-                avatar: sanitizeAvatarUrl(data.avatar || ''),
-                phone: normalizeLocalPhone(phone),
-            };
+    for (const candidate of candidates) {
+        try {
+            const res = await zaloWebGet(ctx, friendBase, '/api/friend/profile/get', {
+                phone: candidate,
+                avatar_size: 120,
+                language: 'vi',
+                imei: ctx.session.imei || '',
+                reqSrc: 40,
+            });
+
+            if (res && res.error_code === 0 && res.data) {
+                const data = res.data;
+                const uid = String(data.uid || data.userId || '');
+                if (uid) {
+                    return {
+                        uid,
+                        name: String(data.display_name || data.zalo_name || data.displayName || ''),
+                        avatar: sanitizeAvatarUrl(data.avatar || ''),
+                        phone: localPhone,
+                    };
+                }
+            }
+            if (res) lastError = res;
+        } catch (err) {
+            lastError = { error_code: -1, error_message: err?.message || '' };
         }
     }
-    throw new Error(res?.error_message || `Không tìm thấy tài khoản Zalo cho SĐT ${phone}.`);
+
+    // 2. Fallback: look up in friends list (bypasses "tắt tìm kiếm qua SĐT" when already friends)
+    try {
+        const friends = await getZaloFriends(ctx.account._id);
+        const match = friends.find(f => f.phone && normalizePhone(f.phone) === normalized);
+        if (match) {
+            return {
+                uid: match.uid,
+                name: match.name,
+                avatar: match.avatar,
+                phone: localPhone,
+            };
+        }
+    } catch {
+        // Ignore friends list fallback failure and report the primary lookup error
+    }
+
+    const codeSuffix = lastError?.error_code !== undefined && lastError?.error_code !== null
+        ? ` (mã ${lastError.error_code})`
+        : '';
+    const baseMsg = lastError?.error_message || `Không tìm thấy tài khoản Zalo cho SĐT ${phone}`;
+    const err = new Error(`${baseMsg}${codeSuffix} — SĐT ${phone} có thể đã tắt tìm kiếm qua SĐT hoặc chưa lưu đúng số trên Zalo.`);
+    err.errorCode = lastError?.error_code ?? -1;
+    throw err;
 }
 
 export async function sendMessageToUser(accountId, { phone, uid, text, waitIfLimited = true }) {
