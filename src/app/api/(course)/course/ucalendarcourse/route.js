@@ -51,11 +51,54 @@ export async function POST(request) {
 
         const { courseId, detailId, data = {}, student = [], type, studentId: bodyStudentId } = await request.json();
         
-        if ((!courseId && !detailId) || (!data && type !== 'remove-makeup-student')) {
+        if ((!courseId && !detailId) || (!data && !['remove-makeup-student', 'delete-makeup-lesson'].includes(type))) {
             return NextResponse.json({ status: 1, mes: 'Thiếu courseId hoặc data' }, { status: 400 });
         }
 
         await connectDB();
+
+        if (type === 'delete-makeup-lesson') {
+            if (!detailId || !isValidObjectId(detailId)) {
+                return NextResponse.json({ status: 1, mes: 'Thiếu detailId hợp lệ để xóa buổi học bù.' }, { status: 400 });
+            }
+            const courseTarget = await findCourseDoc(courseId, detailId);
+            if (!courseTarget) {
+                return NextResponse.json({ status: 1, mes: 'Không tìm thấy khóa học' }, { status: 404 });
+            }
+            const lessonObjectId = new Types.ObjectId(detailId);
+            const Session = (await import('@/models/session')).default;
+            const Attendance = (await import('@/models/attendance')).default;
+            const LessonNotify = (await import('@/models/lessonNotify')).default;
+
+            const sessionDoc = await Session.findById(lessonObjectId).lean();
+            const detailDoc = (courseTarget.Detail || []).find(d => String(d._id) === String(detailId));
+            if (!sessionDoc && !detailDoc) {
+                return NextResponse.json({ status: 1, mes: 'Không tìm thấy buổi học cần xóa.' }, { status: 404 });
+            }
+            const isMakeup = ['Học bù', 'makeup'].includes(sessionDoc?.type) || ['Học bù', 'makeup'].includes(detailDoc?.Type);
+            if (!isMakeup) {
+                return NextResponse.json({ status: 1, mes: 'Chỉ có thể xóa buổi học bù.' }, { status: 400 });
+            }
+
+            await Promise.all([
+                Session.deleteOne({ _id: lessonObjectId }),
+                Attendance.deleteMany({ session: lessonObjectId }),
+                PostCourse.updateOne(
+                    { _id: courseTarget._id },
+                    {
+                        $pull: {
+                            Detail: { _id: lessonObjectId },
+                            'Student.$[].Learn': { Lesson: lessonObjectId },
+                        },
+                    }
+                ),
+                LessonNotify.deleteMany({ course: courseTarget._id, detailId: lessonObjectId }).catch(() => {}),
+            ]);
+
+            try { revalidateTag(`data_lesson${detailId}`, 'max'); } catch {}
+            await reloadCourse(courseTarget._id, courseTarget.ID);
+            return NextResponse.json({ status: 2, mes: 'Đã xóa buổi học bù thành công.' }, { status: 200 });
+        }
 
         if (type === 'remove-makeup-student') {
             const targetStudentId = bodyStudentId || data?.studentId;

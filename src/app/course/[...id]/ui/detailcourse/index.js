@@ -52,6 +52,7 @@ function Detail({ data = [], params, initialLessonId, activeLessonId: propActive
     const [showTimelinePopup, setShowTimelinePopup] = useState(false);
     const [showCancelLessonPopup, setShowCancelLessonPopup] = useState(false);
     const [showEditMakeupPopup, setShowEditMakeupPopup] = useState(false);
+    const [showDeleteMakeupConfirm, setShowDeleteMakeupConfirm] = useState(false);
     const [removeMakeupTarget, setRemoveMakeupTarget] = useState({ open: false, student: null, checkin: 0 });
 
     const allRooms = useMemo(() => (Array.isArray(data?.Area?.rooms) ? data.Area.rooms.map(r => r.name) : []), [data?.Area]);
@@ -274,6 +275,35 @@ function Detail({ data = [], params, initialLessonId, activeLessonId: propActive
             const ok = res.ok && json.status === 2;
             setNotification({ open: true, status: ok, mes: json.mes || (ok ? 'Đã xóa học sinh khỏi buổi học bù.' : 'Thao tác thất bại.') });
             if (ok) {
+                await reloadCourse(data._id, data.ID);
+                router.refresh();
+            }
+        } catch (err) {
+            setNotification({ open: true, status: false, mes: err.message || 'Lỗi kết nối máy chủ.' });
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleConfirmDeleteMakeupLesson = async () => {
+        if (!activeLessonTab) return;
+        setShowDeleteMakeupConfirm(false);
+        setLoading(true);
+        try {
+            const res = await fetch('/api/course/ucalendarcourse', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    courseId: data?._id || data?.ID,
+                    detailId: activeLessonTab,
+                    type: 'delete-makeup-lesson',
+                }),
+            });
+            const json = await res.json();
+            const ok = res.ok && json.status === 2;
+            setNotification({ open: true, status: ok, mes: json.mes || (ok ? 'Đã xóa buổi học bù thành công.' : 'Thao tác thất bại.') });
+            if (ok) {
+                handleTabChange(null);
                 await reloadCourse(data._id, data.ID);
                 router.refresh();
             }
@@ -652,19 +682,34 @@ function Detail({ data = [], params, initialLessonId, activeLessonId: propActive
                                 Ghi chú
                             </button>
                             {isMakeupTab && (
-                                <button
-                                    className="px-3 py-1.5 text-sm font-medium transition-colors rounded flex items-center gap-1.5 border-none cursor-pointer"
-                                    style={{
-                                        background: 'var(--yellow)',
-                                        color: 'white',
-                                    }}
-                                    onClick={() => setShowEditMakeupPopup(true)}
-                                >
-                                    <svg viewBox="0 0 24 24" width={14} height={14} fill="white">
-                                        <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" />
-                                    </svg>
-                                    Sửa buổi bù / Học sinh
-                                </button>
+                                <>
+                                    <button
+                                        className="px-3 py-1.5 text-sm font-medium transition-colors rounded flex items-center gap-1.5 border-none cursor-pointer"
+                                        style={{
+                                            background: 'var(--yellow)',
+                                            color: 'white',
+                                        }}
+                                        onClick={() => setShowEditMakeupPopup(true)}
+                                    >
+                                        <svg viewBox="0 0 24 24" width={14} height={14} fill="white">
+                                            <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" />
+                                        </svg>
+                                        Sửa buổi bù / Học sinh
+                                    </button>
+                                    <button
+                                        className="px-3 py-1.5 text-sm font-medium transition-colors rounded flex items-center gap-1.5 border-none cursor-pointer hover:opacity-90"
+                                        style={{
+                                            background: 'var(--red)',
+                                            color: 'white',
+                                        }}
+                                        onClick={() => setShowDeleteMakeupConfirm(true)}
+                                    >
+                                        <svg viewBox="0 0 448 512" width={13} height={13} fill="white">
+                                            <path d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32s-14.3-32-32-32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 47.9 45H346.9c25.3 0 46.3-19.7 47.9-45L416 128z" />
+                                        </svg>
+                                        Xóa buổi bù
+                                    </button>
+                                </>
                             )}
                         </div>
                     )}
@@ -927,6 +972,42 @@ function Detail({ data = [], params, initialLessonId, activeLessonId: propActive
                             onClick={handleConfirmRemoveFromMakeup}
                         >
                             Xóa khỏi buổi bù
+                        </button>
+                    </div>
+                }
+            />
+
+            <AlertPopup
+                open={showDeleteMakeupConfirm}
+                onClose={() => setShowDeleteMakeupConfirm(false)}
+                title="Xác nhận xóa buổi học bù"
+                type="warning"
+                content={
+                    <div className="flex flex-col gap-2">
+                        <p className="text-sm text-[var(--text-primary)]">
+                            Bạn có chắc muốn xóa buổi học bù
+                            {activeLessonObj?.Day ? <> ngày <b>{formatDate(new Date(activeLessonObj.Day))}</b></> : ''}
+                            {activeLessonObj?.Time ? <> ({activeLessonObj.Time})</> : ''}
+                            {' '}khỏi khóa học <b>{data?.ID}</b>?
+                        </p>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                            Hành động này sẽ xóa buổi học bù khỏi lịch khóa học và xóa dữ liệu điểm danh của riêng buổi này. Danh sách học sinh và các buổi học chính thức vẫn được giữ nguyên.
+                        </p>
+                    </div>
+                }
+                actions={
+                    <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                        <button
+                            className="px-3 py-2 border border-gray-200 rounded bg-white text-sm outline-none text-gray-700 cursor-pointer hover:bg-gray-50 transition-colors"
+                            onClick={() => setShowDeleteMakeupConfirm(false)}
+                        >
+                            Hủy bỏ
+                        </button>
+                        <button
+                            className="px-3 py-2 rounded bg-[var(--red)] text-white text-sm font-medium border-none cursor-pointer hover:opacity-90 transition-colors"
+                            onClick={handleConfirmDeleteMakeupLesson}
+                        >
+                            Xóa buổi bù
                         </button>
                     </div>
                 }
