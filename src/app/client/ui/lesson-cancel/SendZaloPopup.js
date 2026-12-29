@@ -124,7 +124,11 @@ export default function SendZaloPopup({
 
     const applyTemplate = (id) => {
         const t = templates.find(x => x._id === id);
-        if (t) setMessage(t.content);
+        if (t) {
+            setMessage(t.content || '');
+            setImageDataUrl(t.imageDataUrl || '');
+            setImageName(t.imageName || '');
+        }
     };
 
     const handlePickImage = (e) => {

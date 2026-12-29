@@ -18,16 +18,33 @@ export async function saveCareTemplateAction(_prevState, formData) {
     if (!auth.ok) return { status: false, message: auth.message };
     const name = (formData.get('name') || '').toString().trim();
     const content = (formData.get('content') || '').toString().trim();
+    const imageDataUrl = (formData.get('imageDataUrl') || '').toString().trim();
+    const imageName = (formData.get('imageName') || '').toString().trim();
     const messageType = (formData.get('messageType') || 'other').toString();
     if (!name) return { status: false, message: 'Vui lòng nhập tên mẫu.' };
-    if (!content) return { status: false, message: 'Vui lòng nhập nội dung mẫu.' };
+    if (!content && !imageDataUrl) return { status: false, message: 'Vui lòng nhập nội dung mẫu hoặc chọn ảnh đính kèm.' };
+    if (imageDataUrl) {
+        if (!/^data:image\/(jpeg|jpg|png|webp|gif);base64,/i.test(imageDataUrl)) {
+            return { status: false, message: 'Định dạng ảnh không hợp lệ (chỉ hỗ trợ JPG, PNG, WEBP, GIF).' };
+        }
+        if (imageDataUrl.length > 7.5 * 1024 * 1024) {
+            return { status: false, message: 'Kích thước ảnh tối đa là 5 MB.' };
+        }
+    }
     try {
         await connectDB();
         const id = (formData.get('_id') || '').toString();
+        const payload = {
+            name,
+            content,
+            imageDataUrl: imageDataUrl || '',
+            imageName: imageDataUrl ? (imageName || 'image.jpg') : '',
+            messageType,
+        };
         if (id && mongoose.isValidObjectId(id)) {
-            await CareTemplate.findByIdAndUpdate(id, { name, content, messageType });
+            await CareTemplate.findByIdAndUpdate(id, payload);
         } else {
-            await CareTemplate.create({ name, content, messageType, createdBy: auth.user.id });
+            await CareTemplate.create({ ...payload, createdBy: auth.user.id });
         }
         return { status: true, message: 'Đã lưu mẫu tin nhắn chăm sóc.' };
     } catch (error) {
