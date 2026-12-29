@@ -297,198 +297,268 @@ export default function QueuePanel() {
             </form>
 
             {/* Running ScheduledJob Queue */}
-            <div className="bg-white rounded-xl border border-[var(--border-color)] p-4 shadow-2xs flex flex-col gap-3">
-                <h5 className="text-sm font-semibold text-gray-900 pb-2 border-b border-gray-100">
-                    Chiến dịch &amp; lịch gửi đang chạy ({jobs.length})
-                </h5>
+            <div className="bg-white rounded-xl border border-[var(--border-color)] shadow-2xs overflow-hidden">
+                <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                        <h5 className="text-sm font-semibold text-gray-900">Chiến dịch &amp; lịch gửi đang chạy</h5>
+                        <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 text-[11px] font-semibold">
+                            {jobs.length}
+                        </span>
+                    </div>
+                </div>
 
-                {loading ? (
-                    <p className="text-xs text-gray-400 italic py-6 text-center">Đang tải danh sách hàng chờ...</p>
-                ) : jobs.length === 0 ? (
-                    <p className="text-xs text-gray-400 italic py-6 text-center">Hiện không có chiến dịch nào đang chờ gửi.</p>
-                ) : (
-                    <div className="flex flex-col gap-3">
-                        {jobs.map(job => {
-                            const { total = 0, completed = 0, failed = 0 } = job.statistics || {};
-                            const done = completed + failed;
-                            const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-                            return (
-                                <div key={job._id} className="border border-gray-200 rounded-lg p-3.5 flex flex-col gap-2.5 bg-gray-50/50">
-                                    <div className="flex items-start justify-between flex-wrap gap-2">
-                                        <div>
+                <div className="p-4">
+                    {loading ? (
+                        <p className="text-xs text-gray-400 italic py-4 text-center">Đang tải danh sách hàng chờ...</p>
+                    ) : jobs.length === 0 ? (
+                        <p className="text-xs text-gray-400 italic py-3 text-center">Hiện không có chiến dịch nào đang chờ gửi.</p>
+                    ) : (
+                        <div className="flex flex-col gap-3">
+                            {jobs.map(job => {
+                                const { total = 0, completed = 0, failed = 0 } = job.statistics || {};
+                                const done = completed + failed;
+                                const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+                                return (
+                                    <div key={job._id} className="border border-gray-200 rounded-xl overflow-hidden bg-white">
+                                        <div className="px-4 py-3 bg-gray-50/70 border-b border-gray-100 flex items-start justify-between flex-wrap gap-3">
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <h6 className="text-sm font-semibold text-gray-900">{job.jobName}</h6>
+                                                    <span className="px-2 py-0.5 rounded-md bg-[var(--main_d)]/10 text-[var(--main_d)] text-[11px] font-medium">
+                                                        {ACTION_LABELS[job.actionType] || job.actionType}
+                                                    </span>
+                                                    {job.hasImage && (
+                                                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium">Có ảnh</span>
+                                                    )}
+                                                </div>
+                                                <p className="text-xs text-gray-500 mt-1">
+                                                    Zalo: <span className="text-gray-700 font-medium">{job.zaloAccount?.name || '—'}</span>
+                                                    <span className="mx-1.5 text-gray-300">•</span>
+                                                    Người tạo: <span className="text-gray-700">{job.createdBy?.name || '—'}</span>
+                                                    <span className="mx-1.5 text-gray-300">•</span>
+                                                    Gửi kế tiếp: <span className="text-gray-900 font-medium">{fmtDateTime(job.nextScheduledFor)}</span>
+                                                </p>
+                                            </div>
+
                                             <div className="flex items-center gap-2 flex-wrap">
-                                                <h6 className="text-sm font-semibold text-gray-900">{job.jobName}</h6>
-                                                <span className="px-2 py-0.5 rounded bg-blue-50 text-[var(--main_d)] text-[11px] font-medium">
-                                                    {ACTION_LABELS[job.actionType] || job.actionType}
+                                                <label className="flex items-center gap-1.5 text-xs text-gray-600 bg-white border border-gray-200 rounded-lg px-2.5 py-1.5">
+                                                    <span>Chờ</span>
+                                                    <input
+                                                        type="number"
+                                                        min={1}
+                                                        max={120}
+                                                        value={jobDelays[job._id] ?? job.delayMinutes}
+                                                        onChange={e => setJobDelays(p => ({ ...p, [job._id]: Number(e.target.value) || 1 }))}
+                                                        className="w-10 text-center border-none outline-none font-semibold text-gray-900 bg-transparent"
+                                                    />
+                                                    <span className="text-gray-400">phút/tin</span>
+                                                </label>
+                                                <button
+                                                    type="button"
+                                                    disabled={updatingJobId === job._id}
+                                                    onClick={() => handleUpdateJobDelay(job._id)}
+                                                    className="px-3 py-1.5 rounded-lg bg-[var(--main_d)] hover:opacity-90 text-white text-xs font-medium border-none cursor-pointer disabled:opacity-50 transition-opacity"
+                                                >
+                                                    {updatingJobId === job._id ? 'Đang lưu...' : 'Áp dụng'}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={deletingJobId === job._id}
+                                                    onClick={() => handleDeleteJob(job)}
+                                                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-rose-50 border border-gray-200 hover:border-rose-200 text-rose-600 text-xs font-medium cursor-pointer disabled:opacity-50 transition-colors"
+                                                >
+                                                    {deletingJobId === job._id ? 'Đang hủy...' : 'Hủy lịch'}
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div className="px-4 py-2.5 border-b border-gray-100 flex flex-col gap-1.5">
+                                            <div className="w-full h-1.5 rounded-full bg-gray-100 overflow-hidden flex">
+                                                <div className="h-full bg-emerald-500 transition-all" style={{ width: `${total > 0 ? (completed / total) * 100 : 0}%` }} />
+                                                <div className="h-full bg-rose-500 transition-all" style={{ width: `${total > 0 ? (failed / total) * 100 : 0}%` }} />
+                                            </div>
+                                            <div className="flex items-center justify-between text-[11px] text-gray-500">
+                                                <span>
+                                                    Tiến độ <strong className="text-gray-700">{done}/{total}</strong> ({pct}%)
+                                                    <span className="mx-1.5 text-gray-300">•</span>
+                                                    Thành công <strong className="text-emerald-600">{completed}</strong>
+                                                    <span className="mx-1.5 text-gray-300">•</span>
+                                                    Lỗi <strong className="text-rose-600">{failed}</strong>
                                                 </span>
-                                                {job.hasImage && (
-                                                    <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 text-[11px] font-medium">Có ảnh</span>
+                                                <span>Còn chờ <strong className="text-gray-800">{job.pendingCount}</strong> tin</span>
+                                            </div>
+                                        </div>
+
+                                        {Array.isArray(job.nextRecipients) && job.nextRecipients.length > 0 && (
+                                            <div className="max-h-60 overflow-y-auto">
+                                                <table className="w-full text-xs">
+                                                    <thead className="bg-gray-50/50 text-gray-500 sticky top-0 border-b border-gray-100">
+                                                        <tr>
+                                                            <th className="py-2 pl-4 pr-2 font-medium text-left w-10">#</th>
+                                                            <th className="py-2 px-2 font-medium text-left">Người nhận</th>
+                                                            <th className="py-2 px-2 font-medium text-left">Số điện thoại</th>
+                                                            <th className="py-2 px-2 font-medium text-left hidden sm:table-cell">Dự kiến gửi</th>
+                                                            <th className="py-2 pl-2 pr-4 font-medium text-right w-28">Thao tác</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-gray-100">
+                                                        {job.nextRecipients.map((r, idx) => {
+                                                            const key = `job:${job._id}:${r._id}`;
+                                                            const isSending = sendingKey === key;
+                                                            return (
+                                                                <tr key={r._id} className="hover:bg-gray-50/80 transition-colors">
+                                                                    <td className="py-2 pl-4 pr-2 text-gray-400 tabular-nums">{idx + 1}</td>
+                                                                    <td className="py-2 px-2 font-medium text-gray-800">{r.name || 'Không tên'}</td>
+                                                                    <td className="py-2 px-2 text-gray-500 tabular-nums">{r.phone || '—'}</td>
+                                                                    <td className="py-2 px-2 text-gray-400 hidden sm:table-cell tabular-nums">{fmtDateTime(r.scheduledFor)}</td>
+                                                                    <td className="py-2 pl-2 pr-4 text-right">
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={!!sendingKey}
+                                                                            onClick={() => handleSendNowJob(job._id, r._id)}
+                                                                            className="px-2.5 py-1 rounded-md bg-[var(--main_d)]/10 hover:bg-[var(--main_d)] text-[var(--main_d)] hover:text-white text-[11px] font-semibold border-none cursor-pointer disabled:opacity-50 transition-colors"
+                                                                        >
+                                                                            {isSending ? 'Đang gửi...' : 'Gửi ngay'}
+                                                                        </button>
+                                                                    </td>
+                                                                </tr>
+                                                            );
+                                                        })}
+                                                    </tbody>
+                                                </table>
+                                                {job.pendingCount > job.nextRecipients.length && (
+                                                    <div className="px-4 py-1.5 bg-gray-50/50 border-t border-gray-100 text-[11px] text-gray-400 text-center">
+                                                        Hiển thị {job.nextRecipients.length}/{job.pendingCount} tin tiếp theo
+                                                    </div>
                                                 )}
                                             </div>
-                                            <p className="text-xs text-gray-500 mt-0.5">
-                                                Tài khoản: <strong>{job.zaloAccount?.name || '—'}</strong> • Người tạo: {job.createdBy?.name || '—'} • Kế tiếp: <strong>{fmtDateTime(job.nextScheduledFor)}</strong>
-                                            </p>
-                                        </div>
-
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            <label className="flex items-center gap-1.5 text-xs text-gray-600 bg-white border border-gray-300 rounded-lg px-2 py-1">
-                                                <span>Chờ:</span>
-                                                <input
-                                                    type="number"
-                                                    min={1}
-                                                    max={120}
-                                                    value={jobDelays[job._id] ?? job.delayMinutes}
-                                                    onChange={e => setJobDelays(p => ({ ...p, [job._id]: Number(e.target.value) || 1 }))}
-                                                    className="w-12 text-center border-none outline-none font-semibold text-gray-800"
-                                                />
-                                                <span>phút/tin</span>
-                                            </label>
-                                            <button
-                                                type="button"
-                                                disabled={updatingJobId === job._id}
-                                                onClick={() => handleUpdateJobDelay(job._id)}
-                                                className="px-2.5 py-1.5 rounded-lg bg-[var(--main_d)] hover:bg-[var(--main_b)] text-white text-xs font-medium border-none cursor-pointer disabled:opacity-50"
-                                            >
-                                                {updatingJobId === job._id ? 'Đang cập nhật...' : 'Áp dụng'}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                disabled={deletingJobId === job._id}
-                                                onClick={() => handleDeleteJob(job)}
-                                                className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-medium cursor-pointer disabled:opacity-50"
-                                            >
-                                                {deletingJobId === job._id ? 'Đang hủy...' : 'Hủy lịch'}
-                                            </button>
-                                        </div>
+                                        )}
                                     </div>
-
-                                    <div className="flex flex-col gap-1">
-                                        <div className="w-full h-2 rounded-full bg-gray-200 overflow-hidden flex">
-                                            <div className="h-full bg-emerald-500" style={{ width: `${total > 0 ? (completed / total) * 100 : 0}%` }} />
-                                            <div className="h-full bg-rose-500" style={{ width: `${total > 0 ? (failed / total) * 100 : 0}%` }} />
-                                        </div>
-                                        <div className="flex items-center justify-between text-[11px] text-gray-600">
-                                            <span>Tiến độ: <strong>{done}/{total}</strong> ({pct}%) • Thành công: <strong className="text-emerald-700">{completed}</strong> • Lỗi: <strong className="text-rose-600">{failed}</strong></span>
-                                            <span>Còn chờ: <strong>{job.pendingCount}</strong> tin</span>
-                                        </div>
-                                    </div>
-
-                                    {Array.isArray(job.nextRecipients) && job.nextRecipients.length > 0 && (
-                                        <div className="mt-1 border border-gray-200 rounded-lg bg-white overflow-hidden">
-                                            <div className="px-2.5 py-1.5 bg-gray-50 border-b border-gray-200 text-[11px] font-medium text-gray-600 flex items-center justify-between">
-                                                <span>Danh sách tin đang chờ ({job.nextRecipients.length}{job.pendingCount > job.nextRecipients.length ? `/${job.pendingCount}` : ''})</span>
-                                                <span className="text-gray-400">Chủ động chọn tin để gửi ngay</span>
-                                            </div>
-                                            <div className="max-h-48 overflow-y-auto divide-y divide-gray-100">
-                                                {job.nextRecipients.map(r => {
-                                                    const key = `job:${job._id}:${r._id}`;
-                                                    const isSending = sendingKey === key;
-                                                    return (
-                                                        <div key={r._id} className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-blue-50/40">
-                                                            <div className="min-w-0 flex-1">
-                                                                <span className="font-medium text-gray-800">{r.name || 'Không tên'}</span>
-                                                                <span className="text-gray-500 ml-1.5">{r.phone}</span>
-                                                            </div>
-                                                            <span className="text-[11px] text-gray-400 shrink-0 hidden sm:inline">{fmtDateTime(r.scheduledFor)}</span>
-                                                            <button
-                                                                type="button"
-                                                                disabled={!!sendingKey}
-                                                                onClick={() => handleSendNowJob(job._id, r._id)}
-                                                                className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium border-none cursor-pointer disabled:opacity-50 shrink-0"
-                                                            >
-                                                                {isSending ? 'Đang gửi...' : 'Gửi ngay'}
-                                                            </button>
-                                                        </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        })}
-                    </div>
-                )}
+                                );
+                            })}
+                        </div>
+                    )}
+                </div>
             </div>
 
             {/* Care & Report Pending Queues */}
-            <div className="bg-white rounded-xl border border-[var(--border-color)] p-4 shadow-2xs flex flex-col gap-3">
-                <h5 className="text-sm font-semibold text-gray-900 pb-2 border-b border-gray-100">
-                    Hàng chờ thông báo nghỉ &amp; báo cáo học vụ ({careQueues.length + reportQueues.length})
-                </h5>
-                {loading ? (
-                    <p className="text-xs text-gray-400 italic py-4 text-center">Đang tải...</p>
-                ) : careQueues.length === 0 && reportQueues.length === 0 ? (
-                    <p className="text-xs text-gray-400 italic py-4 text-center">Hiện không có thông báo nghỉ hoặc báo cáo học vụ nào đang chờ gửi.</p>
-                ) : (
-                    <div className="flex flex-col gap-2.5 text-xs">
-                        {careQueues.map(c => (
-                            <div key={c._id} className="p-3 rounded-lg border border-amber-200 bg-amber-50/40 flex flex-col gap-2">
-                                <div className="flex items-start justify-between gap-2 flex-wrap">
-                                    <div>
-                                        <div className="flex items-center gap-1.5 flex-wrap">
-                                            <p className="font-semibold text-gray-800">Thông báo nghỉ — {c.courseCode}</p>
-                                            {c.hasImage && (
-                                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-medium">Có ảnh</span>
+            <div className="bg-white rounded-xl border border-[var(--border-color)] shadow-2xs overflow-hidden">
+                <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                        <h5 className="text-sm font-semibold text-gray-900">Hàng chờ thông báo nghỉ &amp; báo cáo học vụ</h5>
+                        <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 text-[11px] font-semibold">
+                            {careQueues.length + reportQueues.length}
+                        </span>
+                    </div>
+                </div>
+
+                <div className="p-4">
+                    {loading ? (
+                        <p className="text-xs text-gray-400 italic py-4 text-center">Đang tải...</p>
+                    ) : careQueues.length === 0 && reportQueues.length === 0 ? (
+                        <p className="text-xs text-gray-400 italic py-3 text-center">Hiện không có thông báo nghỉ hoặc báo cáo học vụ nào đang chờ gửi.</p>
+                    ) : (
+                        <div className="flex flex-col gap-3">
+                            {careQueues.map(c => (
+                                <div key={c._id} className="border border-gray-200 rounded-xl overflow-hidden bg-white">
+                                    <div className="px-4 py-3 bg-gray-50/70 border-b border-gray-100 flex items-center justify-between gap-3 flex-wrap">
+                                        <div className="min-w-0">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <span className="px-2 py-0.5 rounded-md bg-[var(--main_d)]/10 text-[var(--main_d)] text-[11px] font-semibold">
+                                                    {c.courseCode}
+                                                </span>
+                                                <h6 className="text-sm font-semibold text-gray-900">Thông báo nghỉ</h6>
+                                                {c.hasImage && (
+                                                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium">Có ảnh</span>
+                                                )}
+                                            </div>
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                Zalo: <span className="text-gray-700 font-medium">{c.zaloName || '—'}</span>
+                                                <span className="mx-1.5 text-gray-300">•</span>
+                                                Gửi kế tiếp: <span className="text-gray-900 font-medium">{fmtDateTime(c.queueResumeAt)}</span>
+                                            </p>
+                                        </div>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                            <span className="px-2.5 py-1 rounded-full bg-blue-50 text-[var(--main_d)] text-[11px] font-semibold">
+                                                {c.pendingCount} tin chờ
+                                            </span>
+                                            <button
+                                                type="button"
+                                                disabled={deletingJobId === c._id}
+                                                onClick={() => handleDeleteCareQueue(c)}
+                                                className="px-3 py-1 rounded-lg bg-white hover:bg-rose-50 border border-gray-200 hover:border-rose-200 text-rose-600 text-xs font-medium cursor-pointer disabled:opacity-50 transition-colors"
+                                            >
+                                                {deletingJobId === c._id ? 'Đang hủy...' : 'Hủy tất cả'}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {Array.isArray(c.nextRecipients) && c.nextRecipients.length > 0 && (
+                                        <div className="max-h-64 overflow-y-auto">
+                                            <table className="w-full text-xs">
+                                                <thead className="bg-gray-50/50 text-gray-500 sticky top-0 border-b border-gray-100">
+                                                    <tr>
+                                                        <th className="py-2 pl-4 pr-2 font-medium text-left w-10">#</th>
+                                                        <th className="py-2 px-2 font-medium text-left">Người nhận</th>
+                                                        <th className="py-2 px-2 font-medium text-left">Số điện thoại</th>
+                                                        <th className="py-2 pl-2 pr-4 font-medium text-right w-28">Thao tác</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-gray-100">
+                                                    {c.nextRecipients.map((r, idx) => {
+                                                        const key = `care:${c._id}:${r.ID || idx}`;
+                                                        const isSending = sendingKey === key;
+                                                        return (
+                                                            <tr key={`${r.ID || idx}`} className="hover:bg-gray-50/80 transition-colors">
+                                                                <td className="py-2 pl-4 pr-2 text-gray-400 tabular-nums">{idx + 1}</td>
+                                                                <td className="py-2 px-2 font-medium text-gray-800">{r.name || 'Không tên'}</td>
+                                                                <td className="py-2 px-2 text-gray-500 tabular-nums">{r.phone || '—'}</td>
+                                                                <td className="py-2 pl-2 pr-4 text-right">
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={!!sendingKey}
+                                                                        onClick={() => handleSendNowCare(c._id, r.ID || null)}
+                                                                        className="px-2.5 py-1 rounded-md bg-[var(--main_d)]/10 hover:bg-[var(--main_d)] text-[var(--main_d)] hover:text-white text-[11px] font-semibold border-none cursor-pointer disabled:opacity-50 transition-colors"
+                                                                    >
+                                                                        {isSending ? 'Đang gửi...' : 'Gửi ngay'}
+                                                                    </button>
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })}
+                                                </tbody>
+                                            </table>
+                                            {c.pendingCount > c.nextRecipients.length && (
+                                                <div className="px-4 py-1.5 bg-gray-50/50 border-t border-gray-100 text-[11px] text-gray-400 text-center">
+                                                    Hiển thị {c.nextRecipients.length}/{c.pendingCount} tin tiếp theo
+                                                </div>
                                             )}
                                         </div>
-                                        <p className="text-gray-500 mt-0.5">Zalo: {c.zaloName || '—'} • Tiếp tục: <strong>{fmtDateTime(c.queueResumeAt)}</strong></p>
-                                    </div>
-                                    <div className="flex items-center gap-1.5 shrink-0">
-                                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-semibold">{c.pendingCount} tin</span>
-                                        <button
-                                            type="button"
-                                            disabled={deletingJobId === c._id}
-                                            onClick={() => handleDeleteCareQueue(c)}
-                                            className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-medium cursor-pointer disabled:opacity-50"
-                                        >
-                                            {deletingJobId === c._id ? 'Đang hủy...' : 'Hủy tất cả'}
-                                        </button>
-                                    </div>
+                                    )}
                                 </div>
-                                {Array.isArray(c.nextRecipients) && c.nextRecipients.length > 0 && (
-                                    <div className="border border-amber-200/80 rounded-lg bg-white overflow-hidden">
-                                        <div className="px-2.5 py-1.5 bg-amber-50/60 border-b border-amber-100 text-[11px] font-medium text-amber-900 flex items-center justify-between">
-                                            <span>Danh sách tin đang chờ ({c.nextRecipients.length}{c.pendingCount > c.nextRecipients.length ? `/${c.pendingCount}` : ''})</span>
-                                            <span className="text-amber-700/70">Chủ động chọn tin để gửi ngay</span>
+                            ))}
+
+                            {reportQueues.map(r => (
+                                <div key={r._id} className="px-4 py-3 rounded-xl border border-gray-200 bg-gray-50/70 flex items-center justify-between gap-3">
+                                    <div>
+                                        <div className="flex items-center gap-2">
+                                            <span className="px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-700 text-[11px] font-medium">Báo cáo</span>
+                                            <p className="text-sm font-semibold text-gray-900">{r.name}</p>
                                         </div>
-                                        <div className="max-h-48 overflow-y-auto divide-y divide-gray-100">
-                                            {c.nextRecipients.map((r, idx) => {
-                                                const key = `care:${c._id}:${r.ID || idx}`;
-                                                const isSending = sendingKey === key;
-                                                return (
-                                                    <div key={`${r.ID || idx}`} className="px-2.5 py-1.5 flex items-center justify-between gap-2 hover:bg-amber-50/40">
-                                                        <div className="min-w-0 flex-1">
-                                                            <span className="font-medium text-gray-800">{r.name || 'Không tên'}</span>
-                                                            <span className="text-gray-500 ml-1.5">{r.phone}</span>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            disabled={!!sendingKey}
-                                                            onClick={() => handleSendNowCare(c._id, r.ID || null)}
-                                                            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium border-none cursor-pointer disabled:opacity-50 shrink-0"
-                                                        >
-                                                            {isSending ? 'Đang gửi...' : 'Gửi ngay'}
-                                                        </button>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
+                                        <p className="text-xs text-gray-500 mt-1">
+                                            Zalo: <span className="text-gray-700 font-medium">{r.zaloName || '—'}</span>
+                                            <span className="mx-1.5 text-gray-300">•</span>
+                                            Gửi kế tiếp: <span className="text-gray-900 font-medium">{fmtDateTime(r.queueResumeAt)}</span>
+                                        </p>
                                     </div>
-                                )}
-                            </div>
-                        ))}
-                        {reportQueues.map(r => (
-                            <div key={r._id} className="p-3 rounded-lg border border-blue-200 bg-blue-50/50 flex items-center justify-between">
-                                <div>
-                                    <p className="font-semibold text-gray-800">Báo cáo — {r.name}</p>
-                                    <p className="text-gray-500">Zalo: {r.zaloName || '—'} • Tiếp tục: <strong>{fmtDateTime(r.queueResumeAt)}</strong></p>
+                                    <span className="px-2.5 py-1 rounded-full bg-blue-50 text-[var(--main_d)] text-[11px] font-semibold shrink-0">
+                                        {r.pendingCount} tin chờ
+                                    </span>
                                 </div>
-                                <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-900 font-semibold">{r.pendingCount} tin</span>
-                            </div>
-                        ))}
-                    </div>
-                )}
+                            ))}
+                        </div>
+                    )}
+                </div>
             </div>
 
             <Noti open={noti.open} onClose={() => setNoti(p => ({ ...p, open: false }))} status={noti.status} mes={noti.mes} />
