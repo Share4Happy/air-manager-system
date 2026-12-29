@@ -7,6 +7,7 @@ const CLIENT_TABS = [
     { id: 'lesson-cancel', label: 'Chăm sóc lớp học' },
     { id: 'care', label: 'Chăm sóc' },
     { id: 'zalo-config', label: 'Cấu hình Zalo' },
+    { id: 'zalo-queue', label: 'Hàng chờ' },
     { id: 'zalo-history', label: 'Lịch sử gửi tin' },
 ];
 import CustomerTable from './ui/table';
@@ -20,6 +21,7 @@ import SettingVariant from './ui/variant';
 import SettingZaloRoles from './ui/zalos';
 import ActionHistory from './ui/hisotry';
 import ZaloConfig from './ui/zalo-config';
+import QueuePanel from './ui/zalo-config/ui/QueuePanel';
 import SendHistoryPanel from './ui/zalo-config/ui/SendHistoryPanel';
 import LessonCancelTab from './ui/lesson-cancel';
 
@@ -115,6 +117,8 @@ export default function CustomerView({ c, running, initialResult, user, sources,
                 </>
             ) : activeTab === 'lesson-cancel' ? (
                 <LessonCancelTab user={user} users={users} zaloData={zaloData} />
+            ) : activeTab === 'zalo-queue' ? (
+                <QueuePanel />
             ) : activeTab === 'zalo-history' ? (
                 <SendHistoryPanel refreshKey={historyRefreshKey} />
             ) : (
