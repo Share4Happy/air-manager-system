@@ -364,39 +364,38 @@ export async function findUserByPhone(accountId, phone) {
     const friendBase = getServiceBaseUrl(ctx.session, 'friend', 'https://tt-friend-wpa.chat.zalo.me');
     const normalized = normalizePhone(phone);
     const localPhone = normalizeLocalPhone(phone);
-    if (!normalized) throw new Error('Số điện thoại không hợp lệ.');
+    if (!normalized) {
+        const err = new Error(`Số điện thoại không hợp lệ (${phone}).`);
+        err.errorCode = 219;
+        throw err;
+    }
 
-    // 1. Try standard Zalo lookup (84...)
+    // 1. Standard Zalo lookup (requires international 84... format; sending 0... causes error_code 219)
     let lastError = null;
-    const candidates = [normalized];
-    if (localPhone && localPhone !== normalized) candidates.push(localPhone);
+    try {
+        const res = await zaloWebGet(ctx, friendBase, '/api/friend/profile/get', {
+            phone: normalized,
+            avatar_size: 120,
+            language: 'vi',
+            imei: ctx.session.imei || '',
+            reqSrc: 40,
+        });
 
-    for (const candidate of candidates) {
-        try {
-            const res = await zaloWebGet(ctx, friendBase, '/api/friend/profile/get', {
-                phone: candidate,
-                avatar_size: 120,
-                language: 'vi',
-                imei: ctx.session.imei || '',
-                reqSrc: 40,
-            });
-
-            if (res && res.error_code === 0 && res.data) {
-                const data = res.data;
-                const uid = String(data.uid || data.userId || '');
-                if (uid) {
-                    return {
-                        uid,
-                        name: String(data.display_name || data.zalo_name || data.displayName || ''),
-                        avatar: sanitizeAvatarUrl(data.avatar || ''),
-                        phone: localPhone,
-                    };
-                }
+        if (res && res.error_code === 0 && res.data) {
+            const data = res.data;
+            const uid = String(data.uid || data.userId || '');
+            if (uid) {
+                return {
+                    uid,
+                    name: String(data.display_name || data.zalo_name || data.displayName || ''),
+                    avatar: sanitizeAvatarUrl(data.avatar || ''),
+                    phone: localPhone,
+                };
             }
-            if (res) lastError = res;
-        } catch (err) {
-            lastError = { error_code: -1, error_message: err?.message || '' };
         }
+        if (res) lastError = res;
+    } catch (err) {
+        lastError = { error_code: -1, error_message: err?.message || '' };
     }
 
     // 2. Fallback: look up in friends list (bypasses "tắt tìm kiếm qua SĐT" when already friends)
@@ -415,12 +414,19 @@ export async function findUserByPhone(accountId, phone) {
         // Ignore friends list fallback failure and report the primary lookup error
     }
 
-    const codeSuffix = lastError?.error_code !== undefined && lastError?.error_code !== null
-        ? ` (mã ${lastError.error_code})`
-        : '';
-    const baseMsg = lastError?.error_message || `Không tìm thấy tài khoản Zalo cho SĐT ${phone}`;
-    const err = new Error(`${baseMsg}${codeSuffix} — SĐT ${phone} có thể đã tắt tìm kiếm qua SĐT hoặc chưa lưu đúng số trên Zalo.`);
-    err.errorCode = lastError?.error_code ?? -1;
+    const code = lastError?.error_code;
+    const codeSuffix = code !== undefined && code !== null ? ` (mã ${code})` : '';
+    let message;
+    if (Number(code) === 216) {
+        message = `Không tìm thấy tài khoản Zalo${codeSuffix} — SĐT ${phone} có thể đã tắt tìm kiếm qua SĐT hoặc chưa đăng ký Zalo.`;
+    } else if (Number(code) === 219) {
+        message = `Số điện thoại không hợp lệ${codeSuffix} — Vui lòng kiểm tra lại định dạng SĐT ${phone}.`;
+    } else {
+        const baseMsg = lastError?.error_message || `Không tìm thấy tài khoản Zalo cho SĐT ${phone}`;
+        message = `${baseMsg}${codeSuffix} — SĐT ${phone}.`;
+    }
+    const err = new Error(message);
+    err.errorCode = code ?? -1;
     throw err;
 }
 
