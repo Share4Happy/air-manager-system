@@ -309,3 +309,102 @@ export async function processZaloCampaignsJob() {
 
     return { count: dueTasksDetails.length };
 }
+
+export async function sendScheduledTaskNow({ jobId, taskId = null }) {
+    const job = await ScheduledJob.findById(jobId).lean();
+    if (!job) return { status: false, message: 'Không tìm thấy lịch trình.' };
+
+    const pendingTasks = (job.tasks || []).filter(t => !t.status);
+    if (pendingTasks.length === 0) return { status: false, message: 'Lịch trình này không còn tin nhắn nào đang chờ.' };
+
+    const targetTask = taskId
+        ? pendingTasks.find(t => String(t._id) === String(taskId))
+        : pendingTasks.sort((a, b) => new Date(a.scheduledFor || 0) - new Date(b.scheduledFor || 0))[0];
+    if (!targetTask) return { status: false, message: 'Tin nhắn này đã được gửi hoặc không còn trong hàng chờ.' };
+
+    const zaloAccount = job.zaloAccount ? await ZaloAccount.findById(job.zaloAccount).lean() : null;
+    if (!zaloAccount || zaloAccount.sessionStatus !== 'active') {
+        return { status: false, message: 'Tài khoản Zalo Web chưa đăng nhập hoặc đã hết hạn.' };
+    }
+
+    // Atomically mark task as claimed so background scheduler won't double-send
+    const claimed = await ScheduledJob.findOneAndUpdate(
+        { _id: job._id, tasks: { $elemMatch: { _id: targetTask._id, status: false } } },
+        { $set: { 'tasks.$.status': true } },
+        { new: false }
+    ).lean();
+    if (!claimed) {
+        return { status: false, message: 'Tin nhắn này đang được xử lý bởi tiến trình khác.' };
+    }
+
+    const actionType = job.actionType;
+    if (!GATEWAY_ACTIONS.includes(actionType)) {
+        await processSingleTask({ task: targetTask, job, zaloAccount });
+        return { status: true, message: `Đã xử lý ngay cho ${targetTask.person?.name || targetTask.person?.phone || 'người nhận'}.` };
+    }
+
+    const isStudent = targetTask.person.type === true;
+    const TargetModel = isStudent ? Student : Customer;
+    const targetDoc = await TargetModel.findById(targetTask.person._id).lean();
+    if (!targetDoc) {
+        const errMsg = `Không tìm thấy ${isStudent ? 'học sinh' : 'khách hàng'} với _id: ${targetTask.person._id}`;
+        const logId = await writeBatchLog({ task: targetTask, job, message: job.config?.messageTemplate || '', success: false, errorMessage: errMsg });
+        await markTaskDone({ job, task: targetTask, logId, success: false });
+        return { status: false, message: errMsg };
+    }
+
+    const text = actionType === 'sendMessage'
+        ? await formatMessage(job.config?.messageTemplate, targetDoc, zaloAccount)
+        : (job.config?.messageTemplate || '');
+    const phone = getTargetPhone(targetDoc);
+    let savedUid = targetTask.person?.uid || '';
+    if (!savedUid) {
+        if (isStudent) {
+            savedUid = targetDoc?.Uid || '';
+        } else {
+            const matchedUid = (targetDoc?.uid || []).find(u => String(u.zalo) === String(zaloAccount._id));
+            savedUid = matchedUid?.uid || '';
+        }
+    }
+
+    const imageDataUrl = job.config?.imageDataUrl || '';
+    const imageName = job.config?.imageName || '';
+    let success = false;
+    let errorMessage = '';
+    let errorCode = 0;
+    let resolvedUid = null;
+    try {
+        const resp = actionType === 'sendMessage'
+            ? await sendByPhone(zaloAccount._id, { phone, uid: savedUid || undefined, text, imageDataUrl, imageName, waitIfLimited: false })
+            : await sendFriendByPhone(zaloAccount._id, { phone, uid: savedUid || undefined, message: text, waitIfLimited: false });
+        success = sendResponseOk(resp);
+        errorMessage = sendResponseError(resp);
+        errorCode = success ? 0 : sendResponseErrorCode(resp);
+        resolvedUid = extractSendUid(resp);
+    } catch (err) {
+        success = false;
+        errorMessage = err?.message || 'Lỗi gửi qua Zalo Web';
+        errorCode = typeof err?.errorCode === 'number' ? err.errorCode : -1;
+    }
+
+    const displayMsg = text || (imageDataUrl ? `[Ảnh đính kèm: ${imageName || 'image'}]` : '');
+    const logId = await writeBatchLog({ task: targetTask, job, message: displayMsg, hasImage: Boolean(imageDataUrl), success, errorMessage, errorCode });
+    await markTaskDone({ job, task: targetTask, logId, success });
+    if (success && resolvedUid && resolvedUid !== targetTask.person.uid) {
+        updateResolvedUid(targetDoc, { uid: resolvedUid }, job.zaloAccount, isStudent);
+    }
+    if (actionType === 'addFriend' && success) {
+        await Customer.updateOne(
+            { _id: targetTask.person._id, 'uid.zalo': job.zaloAccount },
+            { $set: { 'uid.$.isReques': 1 } }
+        );
+    }
+
+    const label = targetTask.person?.name ? `${targetTask.person.name} (${phone})` : phone;
+    return {
+        status: success,
+        message: success
+            ? `Đã gửi ngay cho ${label}.`
+            : `Gửi ngay cho ${label} thất bại: ${errorMessage || 'Lỗi không xác định'}.`,
+    };
+}

@@ -10,6 +10,8 @@ import '@/models/users';
 import '@/models/course';
 import { authorize } from '@/utils/authorize';
 import { reloadRunningSchedules } from '@/data/actions/reload';
+import { sendCareQueueItemNow } from '@/app/actions/lessonCancel.actions';
+import { sendScheduledTaskNow } from '@/lib/scheduler/jobs/zalo-campaign.job';
 
 export const dynamic = 'force-dynamic';
 
@@ -75,7 +77,8 @@ export async function GET(req) {
                     sessionStatus: job.zaloAccount.sessionStatus,
                 } : null,
                 createdBy: job.createdBy ? { name: job.createdBy.name } : null,
-                nextRecipients: pendingTasks.slice(0, 5).map(t => ({
+                nextRecipients: pendingTasks.slice(0, 20).map(t => ({
+                    _id: String(t._id),
                     name: t.person?.name || '',
                     phone: t.person?.phone || '',
                     scheduledFor: t.scheduledFor,
@@ -90,7 +93,8 @@ export async function GET(req) {
             hasImage: Boolean(c.pendingImageDataUrl),
             queueResumeAt: c.queueResumeAt,
             zaloName: c.zalo?.name || '',
-            nextRecipients: (c.pendingQueue || []).slice(0, 5).map(t => ({
+            nextRecipients: (c.pendingQueue || []).slice(0, 20).map(t => ({
+                ID: String(t.ID || ''),
                 name: t.name || '',
                 phone: t.phone || '',
             })),
@@ -251,5 +255,40 @@ export async function DELETE(req) {
         return NextResponse.json({ success: true, message: `Đã hủy lịch trình "${deleted.jobName}".` });
     } catch (err) {
         return NextResponse.json({ success: false, message: err?.message || 'Lỗi hủy lịch trình.' }, { status: 500 });
+    }
+}
+
+export async function POST(req) {
+    const auth = await authorize(req, ['Admin', 'Academic', 'Sale']);
+    if (!auth.authorized) return auth.response;
+
+    try {
+        const body = auth.body || await req.json().catch(() => ({}));
+        const type = String(body?.type || '').trim();
+
+        await connectDB();
+        if (type === 'care') {
+            const careQueueId = String(body?.careQueueId || '').trim();
+            const studentId = body?.studentId ? String(body.studentId).trim() : null;
+            if (!careQueueId || !mongoose.Types.ObjectId.isValid(careQueueId)) {
+                return NextResponse.json({ success: false, message: 'ID hàng chờ không hợp lệ.' }, { status: 400 });
+            }
+            const res = await sendCareQueueItemNow({ careQueueId, studentId });
+            return NextResponse.json({ success: res.status, message: res.message });
+        }
+
+        if (type === 'job') {
+            const jobId = String(body?.jobId || '').trim();
+            const taskId = body?.taskId ? String(body.taskId).trim() : null;
+            if (!jobId || !mongoose.Types.ObjectId.isValid(jobId)) {
+                return NextResponse.json({ success: false, message: 'ID lịch trình không hợp lệ.' }, { status: 400 });
+            }
+            const res = await sendScheduledTaskNow({ jobId, taskId });
+            return NextResponse.json({ success: res.status, message: res.message });
+        }
+
+        return NextResponse.json({ success: false, message: 'Loại yêu cầu gửi ngay không hợp lệ.' }, { status: 400 });
+    } catch (err) {
+        return NextResponse.json({ success: false, message: err?.message || 'Lỗi gửi ngay.' }, { status: 500 });
     }
 }

@@ -619,3 +619,69 @@ export async function processPendingCareSends() {
         globalThis.__care_queue_running = false;
     }
 }
+
+export async function sendCareQueueItemNow({ careQueueId, studentId = null }) {
+    await connectDB();
+    const rec = await LessonNotify.findById(careQueueId).lean();
+    if (!rec) return { status: false, message: 'Không tìm thấy hàng chờ thông báo nghỉ.' };
+
+    const queue = Array.isArray(rec.pendingQueue) ? rec.pendingQueue : [];
+    if (queue.length === 0) return { status: false, message: 'Hàng chờ này không còn tin nhắn nào.' };
+
+    const targetIdx = studentId
+        ? queue.findIndex(t => String(t.ID) === String(studentId))
+        : 0;
+    if (targetIdx < 0) return { status: false, message: 'Tin nhắn này đã được gửi hoặc không còn trong hàng chờ.' };
+
+    const target = queue[targetIdx];
+    const zalo = rec.zalo ? await ZaloAccount.findById(rec.zalo).lean() : null;
+    if (!zalo || zalo.sessionStatus !== 'active') {
+        return { status: false, message: 'Tài khoản Zalo Web chưa đăng nhập hoặc đã hết hạn.' };
+    }
+
+    const remaining = queue.filter((_, idx) => idx !== targetIdx);
+    const claimed = await LessonNotify.findOneAndUpdate(
+        { _id: rec._id, 'pendingQueue.ID': target.ID },
+        {
+            $set: {
+                pendingQueue: remaining,
+                ...(remaining.length === 0
+                    ? { pendingText: '', pendingImageDataUrl: '', pendingImageName: '', queueResumeAt: null }
+                    : {}),
+            },
+        },
+        { new: false }
+    ).lean();
+    if (!claimed) {
+        return { status: false, message: 'Tin nhắn này đang được xử lý bởi tiến trình khác.' };
+    }
+
+    const r = {
+        phone: target.phone,
+        name: target.name || '',
+        uid: target.uid || '',
+        _id: target._id,
+        ID: target.ID,
+        vars: target.vars || {},
+    };
+    const res = await sendOneCareRecipient({
+        courseId: rec.course,
+        detailId: rec.detailId,
+        r,
+        message: rec.pendingText || '',
+        imageDataUrl: rec.pendingImageDataUrl || '',
+        imageName: rec.pendingImageName || '',
+        zaloId: rec.zalo,
+        zalo,
+        createBy: rec.notifiedBy || null,
+        batchId: rec.batchId || '',
+    });
+
+    const label = target.name ? `${target.name} (${target.phone})` : target.phone;
+    return {
+        status: res.ok,
+        message: res.ok
+            ? `Đã gửi ngay cho ${label}.`
+            : `Gửi ngay cho ${label} thất bại: ${res.errMsg || 'Lỗi không xác định'}.`,
+    };
+}

@@ -22,6 +22,7 @@ export default function QueuePanel() {
     const [savingSettings, setSavingSettings] = useState(false);
     const [updatingJobId, setUpdatingJobId] = useState('');
     const [deletingJobId, setDeletingJobId] = useState('');
+    const [sendingKey, setSendingKey] = useState('');
     const [jobs, setJobs] = useState([]);
     const [careQueues, setCareQueues] = useState([]);
     const [reportQueues, setReportQueues] = useState([]);
@@ -120,6 +121,44 @@ export default function QueuePanel() {
             showNoti(false, err?.message || 'Lỗi hủy lịch trình.');
         } finally {
             setDeletingJobId('');
+        }
+    };
+
+    const handleSendNowCare = async (careQueueId, studentId = null) => {
+        const key = `care:${careQueueId}:${studentId || 'next'}`;
+        setSendingKey(key);
+        try {
+            const res = await fetch('/api/zalo/queue', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type: 'care', careQueueId, studentId }),
+            });
+            const json = await res.json();
+            showNoti(Boolean(json.success), json.message || (json.success ? 'Đã gửi ngay.' : 'Gửi thất bại.'));
+            await fetchQueue(true);
+        } catch (err) {
+            showNoti(false, err?.message || 'Lỗi kết nối khi gửi ngay.');
+        } finally {
+            setSendingKey('');
+        }
+    };
+
+    const handleSendNowJob = async (jobId, taskId = null) => {
+        const key = `job:${jobId}:${taskId || 'next'}`;
+        setSendingKey(key);
+        try {
+            const res = await fetch('/api/zalo/queue', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type: 'job', jobId, taskId }),
+            });
+            const json = await res.json();
+            showNoti(Boolean(json.success), json.message || (json.success ? 'Đã gửi ngay.' : 'Gửi thất bại.'));
+            await fetchQueue(true);
+        } catch (err) {
+            showNoti(false, err?.message || 'Lỗi kết nối khi gửi ngay.');
+        } finally {
+            setSendingKey('');
         }
     };
 
@@ -333,6 +372,38 @@ export default function QueuePanel() {
                                             <span>Còn chờ: <strong>{job.pendingCount}</strong> tin</span>
                                         </div>
                                     </div>
+
+                                    {Array.isArray(job.nextRecipients) && job.nextRecipients.length > 0 && (
+                                        <div className="mt-1 border border-gray-200 rounded-lg bg-white overflow-hidden">
+                                            <div className="px-2.5 py-1.5 bg-gray-50 border-b border-gray-200 text-[11px] font-medium text-gray-600 flex items-center justify-between">
+                                                <span>Danh sách tin đang chờ ({job.nextRecipients.length}{job.pendingCount > job.nextRecipients.length ? `/${job.pendingCount}` : ''})</span>
+                                                <span className="text-gray-400">Chủ động chọn tin để gửi ngay</span>
+                                            </div>
+                                            <div className="max-h-48 overflow-y-auto divide-y divide-gray-100">
+                                                {job.nextRecipients.map(r => {
+                                                    const key = `job:${job._id}:${r._id}`;
+                                                    const isSending = sendingKey === key;
+                                                    return (
+                                                        <div key={r._id} className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-blue-50/40">
+                                                            <div className="min-w-0 flex-1">
+                                                                <span className="font-medium text-gray-800">{r.name || 'Không tên'}</span>
+                                                                <span className="text-gray-500 ml-1.5">{r.phone}</span>
+                                                            </div>
+                                                            <span className="text-[11px] text-gray-400 shrink-0 hidden sm:inline">{fmtDateTime(r.scheduledFor)}</span>
+                                                            <button
+                                                                type="button"
+                                                                disabled={!!sendingKey}
+                                                                onClick={() => handleSendNowJob(job._id, r._id)}
+                                                                className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium border-none cursor-pointer disabled:opacity-50 shrink-0"
+                                                            >
+                                                                {isSending ? 'Đang gửi...' : 'Gửi ngay'}
+                                                            </button>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             );
                         })}
@@ -341,15 +412,19 @@ export default function QueuePanel() {
             </div>
 
             {/* Care & Report Pending Queues */}
-            {(careQueues.length > 0 || reportQueues.length > 0) && (
-                <div className="bg-white rounded-xl border border-[var(--border-color)] p-4 shadow-2xs flex flex-col gap-3">
-                    <h5 className="text-sm font-semibold text-gray-900 pb-2 border-b border-gray-100">
-                        Hàng chờ thông báo nghỉ &amp; báo cáo học vụ ({careQueues.length + reportQueues.length})
-                    </h5>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+            <div className="bg-white rounded-xl border border-[var(--border-color)] p-4 shadow-2xs flex flex-col gap-3">
+                <h5 className="text-sm font-semibold text-gray-900 pb-2 border-b border-gray-100">
+                    Hàng chờ thông báo nghỉ &amp; báo cáo học vụ ({careQueues.length + reportQueues.length})
+                </h5>
+                {loading ? (
+                    <p className="text-xs text-gray-400 italic py-4 text-center">Đang tải...</p>
+                ) : careQueues.length === 0 && reportQueues.length === 0 ? (
+                    <p className="text-xs text-gray-400 italic py-4 text-center">Hiện không có thông báo nghỉ hoặc báo cáo học vụ nào đang chờ gửi.</p>
+                ) : (
+                    <div className="flex flex-col gap-2.5 text-xs">
                         {careQueues.map(c => (
-                            <div key={c._id} className="p-3 rounded-lg border border-amber-200 bg-amber-50/50 flex flex-col gap-2">
-                                <div className="flex items-start justify-between gap-2">
+                            <div key={c._id} className="p-3 rounded-lg border border-amber-200 bg-amber-50/40 flex flex-col gap-2">
+                                <div className="flex items-start justify-between gap-2 flex-wrap">
                                     <div>
                                         <div className="flex items-center gap-1.5 flex-wrap">
                                             <p className="font-semibold text-gray-800">Thông báo nghỉ — {c.courseCode}</p>
@@ -367,15 +442,39 @@ export default function QueuePanel() {
                                             onClick={() => handleDeleteCareQueue(c)}
                                             className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-medium cursor-pointer disabled:opacity-50"
                                         >
-                                            {deletingJobId === c._id ? 'Đang hủy...' : 'Hủy'}
+                                            {deletingJobId === c._id ? 'Đang hủy...' : 'Hủy tất cả'}
                                         </button>
                                     </div>
                                 </div>
                                 {Array.isArray(c.nextRecipients) && c.nextRecipients.length > 0 && (
-                                    <p className="text-[11px] text-gray-600 truncate">
-                                        Tiếp theo: {c.nextRecipients.map(r => r.name ? `${r.name} (${r.phone})` : r.phone).join(', ')}
-                                        {c.pendingCount > c.nextRecipients.length ? ` ... (+${c.pendingCount - c.nextRecipients.length})` : ''}
-                                    </p>
+                                    <div className="border border-amber-200/80 rounded-lg bg-white overflow-hidden">
+                                        <div className="px-2.5 py-1.5 bg-amber-50/60 border-b border-amber-100 text-[11px] font-medium text-amber-900 flex items-center justify-between">
+                                            <span>Danh sách tin đang chờ ({c.nextRecipients.length}{c.pendingCount > c.nextRecipients.length ? `/${c.pendingCount}` : ''})</span>
+                                            <span className="text-amber-700/70">Chủ động chọn tin để gửi ngay</span>
+                                        </div>
+                                        <div className="max-h-48 overflow-y-auto divide-y divide-gray-100">
+                                            {c.nextRecipients.map((r, idx) => {
+                                                const key = `care:${c._id}:${r.ID || idx}`;
+                                                const isSending = sendingKey === key;
+                                                return (
+                                                    <div key={`${r.ID || idx}`} className="px-2.5 py-1.5 flex items-center justify-between gap-2 hover:bg-amber-50/40">
+                                                        <div className="min-w-0 flex-1">
+                                                            <span className="font-medium text-gray-800">{r.name || 'Không tên'}</span>
+                                                            <span className="text-gray-500 ml-1.5">{r.phone}</span>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            disabled={!!sendingKey}
+                                                            onClick={() => handleSendNowCare(c._id, r.ID || null)}
+                                                            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium border-none cursor-pointer disabled:opacity-50 shrink-0"
+                                                        >
+                                                            {isSending ? 'Đang gửi...' : 'Gửi ngay'}
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
                                 )}
                             </div>
                         ))}
@@ -389,8 +488,8 @@ export default function QueuePanel() {
                             </div>
                         ))}
                     </div>
-                </div>
-            )}
+                )}
+            </div>
 
             <Noti open={noti.open} onClose={() => setNoti(p => ({ ...p, open: false }))} status={noti.status} mes={noti.mes} />
         </div>
