@@ -11,6 +11,7 @@ import checkAuthToken from '@/utils/checktoken';
 import { user_data } from '@/data/actions/get';
 import { getReportSendSettings, countHourlySent, sleep, fmtDate, computeResumeAt, fmtTime } from '@/function/report';
 import { sendByPhone, sendToGroup, sendResponseOk, sendResponseError, sendResponseErrorCode, extractSendUid } from '@/function/zalo-sender';
+import { normalizePhone } from '@/function/zalo-web/crypto';
 import { getEportfolioUrl } from '@/utils/env';
 import { srcImage } from '@/function/index';
 
@@ -172,6 +173,7 @@ export async function sendCancelNotificationAction(formData) {
     const imageDataUrl = (formData.get('imageDataUrl') || '').toString().trim();
     const imageName = (formData.get('imageName') || '').toString().trim();
     const selectedIds = formData.getAll('studentIds').map(v => v.toString().trim()).filter(Boolean);
+    const dedupeByPhone = formData.get('dedupeByPhone') !== 'false';
     const rawGroups = formData.get('recipientGroups');
     let selectedGroups = [];
     if (rawGroups) {
@@ -332,15 +334,28 @@ export async function sendCancelNotificationAction(formData) {
             };
         }
 
-        // Merge with existing pending queue (avoid duplicates by ID)
+        // Merge with existing pending queue (avoid duplicates by ID, and optionally by normalized phone)
         const existingQueue = Array.isArray(rec?.pendingQueue)
             ? rec.pendingQueue.map(t => ({ phone: t.phone, name: t.name || '', uid: t.uid || '', _id: t._id, ID: t.ID, vars: t.vars || {} }))
             : [];
         const existingIds = new Set(existingQueue.map(t => String(t.ID)));
-        const newItems = recipients
-            .filter(r => !existingIds.has(String(r.ID)))
-            .map(r => ({ phone: r.phone, name: r.name || '', uid: r.uid || '', _id: r._id, ID: r.ID, vars: r.vars || {} }));
+        const existingPhones = new Set(existingQueue.map(t => normalizePhone(t.phone)).filter(Boolean));
+        let skippedDuplicates = 0;
+        const newItems = [];
+        for (const r of recipients) {
+            if (existingIds.has(String(r.ID))) continue;
+            const phoneKey = normalizePhone(r.phone);
+            if (dedupeByPhone && phoneKey) {
+                if (existingPhones.has(phoneKey)) {
+                    skippedDuplicates++;
+                    continue;
+                }
+                existingPhones.add(phoneKey);
+            }
+            newItems.push({ phone: r.phone, name: r.name || '', uid: r.uid || '', _id: r._id, ID: r.ID, vars: r.vars || {} });
+        }
         const combined = [...existingQueue, ...newItems];
+        const dedupeNote = skippedDuplicates > 0 ? ` (đã gộp bỏ ${skippedDuplicates} tin trùng SĐT)` : '';
 
         const settings = await getReportSendSettings();
         const sentCount = await countHourlySent(zaloId);
@@ -368,7 +383,7 @@ export async function sendCancelNotificationAction(formData) {
             return {
                 status: true,
                 queued: true,
-                message: `${groupPrefix}Đã đạt giới hạn tin/giờ (${settings.hourlyLimit}). ${combined.length} tin cá nhân đã lưu vào hàng chờ, tiếp tục từ ${fmtTime(resumeAt)}.`,
+                message: `${groupPrefix}Đã đạt giới hạn tin/giờ (${settings.hourlyLimit}). ${combined.length} tin cá nhân đã lưu vào hàng chờ${dedupeNote}, tiếp tục từ ${fmtTime(resumeAt)}.`,
             };
         }
 
@@ -380,7 +395,7 @@ export async function sendCancelNotificationAction(formData) {
         return {
             status: true,
             queued: true,
-            message: `${groupPrefix}Đã lưu ${combined.length} tin cá nhân vào hàng chờ (gửi giãn cách ${settings.staggerMinMin}–${settings.staggerMaxMin} phút/tin, xem tiến trình tại Cấu hình Zalo → Hàng chờ).`,
+            message: `${groupPrefix}Đã lưu ${combined.length} tin cá nhân vào hàng chờ${dedupeNote} (gửi giãn cách ${settings.staggerMinMin}–${settings.staggerMaxMin} phút/tin, xem tiến trình tại Cấu hình Zalo → Hàng chờ).`,
         };
     } catch (err) {
         console.error('Send Cancel Notification Error:', err);

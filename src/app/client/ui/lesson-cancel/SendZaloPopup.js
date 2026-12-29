@@ -18,6 +18,7 @@ export default function SendZaloPopup({
 }) {
     const [sendMode, setSendMode] = useState('group'); // 'group' | 'phone' | 'both'
     const [sendSelectedIds, setSendSelectedIds] = useState([]);
+    const [dedupeByPhone, setDedupeByPhone] = useState(true);
     const [selectedGroups, setSelectedGroups] = useState([]);
     const [availableGroups, setAvailableGroups] = useState([]);
     const [groupSearch, setGroupSearch] = useState('');
@@ -93,11 +94,27 @@ export default function SendZaloPopup({
 
     if (!target) return null;
 
+    const normalizePhoneKey = (phone) => {
+        let p = String(phone || '').trim().replace(/[^\d]/g, '');
+        if (p.startsWith('84') && p.length > 10) p = p.slice(2);
+        else if (p.startsWith('0')) p = p.slice(1);
+        return p ? `84${p}` : '';
+    };
+
     const withPhone = (target.students || []).filter(s => s.Phone);
+    const phoneCounts = withPhone.reduce((acc, s) => {
+        const key = normalizePhoneKey(s.Phone);
+        if (key) acc[key] = (acc[key] || 0) + 1;
+        return acc;
+    }, {});
+    const selectedStudents = withPhone.filter(s => sendSelectedIds.includes(s.ID));
+    const uniqueSelectedPhoneCount = new Set(selectedStudents.map(s => normalizePhoneKey(s.Phone)).filter(Boolean)).size;
+    const duplicateSelectedCount = Math.max(0, selectedStudents.length - uniqueSelectedPhoneCount);
+
     const showGroups = sendMode === 'group' || sendMode === 'both';
     const showPhones = sendMode === 'phone' || sendMode === 'both';
     const activeGroupCount = showGroups ? selectedGroups.length : 0;
-    const activePhoneCount = showPhones ? sendSelectedIds.filter(id => withPhone.some(s => s.ID === id)).length : 0;
+    const activePhoneCount = showPhones ? (dedupeByPhone ? uniqueSelectedPhoneCount : selectedStudents.length) : 0;
 
     const filteredGroups = availableGroups.filter(g => {
         const q = groupSearch.trim().toLowerCase();
@@ -192,6 +209,7 @@ export default function SendZaloPopup({
             }
             if (showPhones) {
                 sendSelectedIds.forEach(id => fd.append('studentIds', id));
+                fd.append('dedupeByPhone', dedupeByPhone ? 'true' : 'false');
             }
             const res = await sendCancelNotificationAction(fd);
             showNoti(res.status, res.message);
@@ -209,7 +227,7 @@ export default function SendZaloPopup({
 
     const sendLabelParts = [];
     if (activeGroupCount > 0) sendLabelParts.push(`${activeGroupCount} nhóm`);
-    if (activePhoneCount > 0) sendLabelParts.push(`${activePhoneCount} HS`);
+    if (activePhoneCount > 0) sendLabelParts.push(dedupeByPhone ? `${activePhoneCount} SĐT` : `${activePhoneCount} HS`);
 
     return (
         <FlexiblePopup
@@ -309,7 +327,8 @@ export default function SendZaloPopup({
                         <div>
                             <div className="flex items-center justify-between mb-1">
                                 <label className={labelCls} style={{ marginBottom: 0 }}>
-                                    Người nhận cá nhân ({sendSelectedIds.length}/{withPhone.length})
+                                    Người nhận cá nhân ({selectedStudents.length}/{withPhone.length} HS
+                                    {duplicateSelectedCount > 0 && dedupeByPhone ? ` → ${uniqueSelectedPhoneCount} SĐT` : ''})
                                 </label>
                                 <div className="flex items-center gap-2 text-xs text-[var(--main_d)]">
                                     <button
@@ -328,29 +347,56 @@ export default function SendZaloPopup({
                                     </button>
                                 </div>
                             </div>
+                            <label className="flex items-center gap-2 mb-1.5 px-2.5 py-1.5 rounded bg-blue-50/70 border border-blue-200 text-xs text-gray-700 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={dedupeByPhone}
+                                    onChange={e => setDedupeByPhone(e.target.checked)}
+                                    className="cursor-pointer"
+                                />
+                                <span>
+                                    Gộp trùng SĐT (mỗi SĐT phụ huynh chỉ gửi 1 tin)
+                                    {duplicateSelectedCount > 0 && (
+                                        <span className="ml-1 font-semibold text-amber-700">
+                                            — đang phát hiện {duplicateSelectedCount} HS trùng SĐT
+                                        </span>
+                                    )}
+                                </span>
+                            </label>
                             <div className="max-h-48 overflow-y-auto border border-gray-200 rounded bg-white">
                                 {withPhone.length === 0 ? (
                                     <p className="p-3 text-xs italic text-[var(--text-secondary)]">Lớp không có học sinh nào có số điện thoại.</p>
                                 ) : (
-                                    withPhone.map(s => (
-                                        <label
-                                            key={s.ID}
-                                            className="flex items-center gap-2 px-2.5 py-1.5 border-b border-gray-100 last:border-b-0 cursor-pointer hover:bg-blue-50 text-sm"
-                                        >
-                                            <input
-                                                type="checkbox"
-                                                checked={sendSelectedIds.includes(s.ID)}
-                                                onChange={() =>
-                                                    setSendSelectedIds(prev =>
-                                                        prev.includes(s.ID) ? prev.filter(x => x !== s.ID) : [...prev, s.ID]
-                                                    )
-                                                }
-                                                className="cursor-pointer"
-                                            />
-                                            <span className="text-[var(--text-primary)]">{s.Name}</span>
-                                            <span className="text-[var(--text-secondary)] text-xs">({s.Phone})</span>
-                                        </label>
-                                    ))
+                                    withPhone.map(s => {
+                                        const pKey = normalizePhoneKey(s.Phone);
+                                        const dupCount = phoneCounts[pKey] || 0;
+                                        return (
+                                            <label
+                                                key={s.ID}
+                                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-gray-100 last:border-b-0 cursor-pointer hover:bg-blue-50 text-sm"
+                                            >
+                                                <span className="flex items-center gap-2 min-w-0">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={sendSelectedIds.includes(s.ID)}
+                                                        onChange={() =>
+                                                            setSendSelectedIds(prev =>
+                                                                prev.includes(s.ID) ? prev.filter(x => x !== s.ID) : [...prev, s.ID]
+                                                            )
+                                                        }
+                                                        className="cursor-pointer shrink-0"
+                                                    />
+                                                    <span className="text-[var(--text-primary)] truncate">{s.Name}</span>
+                                                    <span className="text-[var(--text-secondary)] text-xs shrink-0">({s.Phone})</span>
+                                                </span>
+                                                {dupCount > 1 && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-medium shrink-0">
+                                                        Trùng SĐT ({dupCount})
+                                                    </span>
+                                                )}
+                                            </label>
+                                        );
+                                    })
                                 )}
                             </div>
                         </div>
