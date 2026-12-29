@@ -568,29 +568,32 @@ export async function processPendingCareSends() {
             if (queue.length === 0) continue;
 
             const first = queue[0];
-            const remaining = queue.slice(1);
             const delayMin = settings.staggerMinMin + Math.random() * (settings.staggerMaxMin - settings.staggerMinMin);
-            const nextResumeAt = remaining.length > 0 ? new Date(Date.now() + Math.round(delayMin * 60 * 1000)) : null;
+            const nextResumeAt = new Date(Date.now() + Math.round(delayMin * 60 * 1000));
+            const pullMatch = first.ID ? { ID: first.ID } : { phone: first.phone };
 
-            // Atomically claim the first recipient so concurrent ticks never double-send
+            // Atomically pull the first recipient so concurrent ticks or "Send Now" never double-send or resurrect items
             const claimed = await LessonNotify.findOneAndUpdate(
                 {
                     _id: rec._id,
                     'pendingQueue.0': { $exists: true },
                     queueResumeAt: { $lte: now },
+                    pendingQueue: { $elemMatch: pullMatch },
                 },
                 {
-                    $set: {
-                        pendingQueue: remaining,
-                        queueResumeAt: nextResumeAt,
-                        ...(remaining.length === 0
-                            ? { pendingText: '', pendingImageDataUrl: '', pendingImageName: '' }
-                            : {}),
-                    },
+                    $pull: { pendingQueue: pullMatch },
+                    $set: { queueResumeAt: nextResumeAt },
                 },
-                { new: false }
+                { new: true }
             ).lean();
             if (!claimed) continue;
+
+            if (!claimed.pendingQueue || claimed.pendingQueue.length === 0) {
+                await LessonNotify.updateOne(
+                    { _id: rec._id, 'pendingQueue.0': { $exists: false } },
+                    { $set: { pendingText: '', pendingImageDataUrl: '', pendingImageName: '', queueResumeAt: null } }
+                );
+            }
 
             const r = {
                 phone: first.phone,
@@ -621,6 +624,9 @@ export async function processPendingCareSends() {
 }
 
 export async function sendCareQueueItemNow({ careQueueId, studentId = null }) {
+    const auth = await requireAdminSale();
+    if (!auth.ok) return { status: false, message: auth.message };
+
     await connectDB();
     const rec = await LessonNotify.findById(careQueueId).lean();
     if (!rec) return { status: false, message: 'Không tìm thấy hàng chờ thông báo nghỉ.' };
@@ -639,21 +645,21 @@ export async function sendCareQueueItemNow({ careQueueId, studentId = null }) {
         return { status: false, message: 'Tài khoản Zalo Web chưa đăng nhập hoặc đã hết hạn.' };
     }
 
-    const remaining = queue.filter((_, idx) => idx !== targetIdx);
+    const pullMatch = target.ID ? { ID: target.ID } : { phone: target.phone };
     const claimed = await LessonNotify.findOneAndUpdate(
-        { _id: rec._id, 'pendingQueue.ID': target.ID },
-        {
-            $set: {
-                pendingQueue: remaining,
-                ...(remaining.length === 0
-                    ? { pendingText: '', pendingImageDataUrl: '', pendingImageName: '', queueResumeAt: null }
-                    : {}),
-            },
-        },
-        { new: false }
+        { _id: rec._id, pendingQueue: { $elemMatch: pullMatch } },
+        { $pull: { pendingQueue: pullMatch } },
+        { new: true }
     ).lean();
     if (!claimed) {
         return { status: false, message: 'Tin nhắn này đang được xử lý bởi tiến trình khác.' };
+    }
+
+    if (!claimed.pendingQueue || claimed.pendingQueue.length === 0) {
+        await LessonNotify.updateOne(
+            { _id: rec._id, 'pendingQueue.0': { $exists: false } },
+            { $set: { pendingText: '', pendingImageDataUrl: '', pendingImageName: '', queueResumeAt: null } }
+        );
     }
 
     const r = {
